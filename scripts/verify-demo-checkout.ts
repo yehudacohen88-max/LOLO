@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import path from "node:path";
 import { describe, it } from "node:test";
 import { parseGuestFeeSettings } from "../lib/admin/guest-fee-input";
 import { calculateEventFunding } from "../lib/funding/calculate";
@@ -24,13 +25,15 @@ import { buildDemoWebhookBody, parseDemoWebhook } from "../lib/payments/events";
 import { createLiveProviderStub } from "../lib/payments/live-stub";
 import {
   isMissingPaymentsSchema,
+  PAYMENTS_LIVE_NOT_ENABLED,
   PAYMENTS_LEDGER_NOT_ENABLED,
   REFUND_DEMO_NO_NETWORK,
   REFUND_POLICY_NOT_CONFIGURED,
   WEBHOOK_BAD_SIGNATURE,
+  WEBHOOK_NOT_ENABLED,
 } from "../lib/payments/messages";
 import { assertDemoMoneyCapture } from "../lib/payments/separation";
-import { verifyWebhookSignature, signWebhookBody } from "../lib/payments/webhook-signature";
+import { verifyWebhookSignature, signWebhookBody, WEBHOOK_SIGNATURE_HEADER } from "../lib/payments/webhook-signature";
 import { screenWebhook } from "../lib/payments/webhook-screen";
 
 const pending = {
@@ -448,6 +451,49 @@ describe("payment attempts, webhooks, and demo refunds", () => {
     assert.equal([first.replayed, second.replayed].filter((replayed) => !replayed).length, 1);
   });
 
+  it("keeps one succeeded capture when ten confirms race", async () => {
+    const ledger = createCaptureLedger();
+    const captures = Array.from({ length: 10 }, (_, index) => ({
+      orderId: ORDER_ID,
+      idempotencyKey: `confirm-success:${ORDER_ID}`,
+      provider: "demo",
+      providerReference: `demo-parallel-${index}`,
+      providerEventId: null,
+      paidAt: `2026-10-07T10:00:0${index}.000Z`,
+    }));
+    const results = await Promise.all(captures.map((capture) => Promise.resolve(ledger.commit(capture))));
+    const winners = results.filter((result) => !result.replayed);
+    assert.equal(winners.length, 1);
+    assert.equal(new Set(results.map((result) => result.providerReference)).size, 1);
+    assert.equal(new Set(results.map((result) => result.paidAt)).size, 1);
+    assert.equal(winners[0]?.providerReference, "demo-parallel-0");
+  });
+
+  it("rejects a missing webhook secret before the body is parsed", () => {
+    let parsed = 0;
+    let verified = 0;
+    const screened = screenWebhook({
+      rawBody: "{\"eventId\":\"evt_demo_closed\"}",
+      signature: "sha256=deadbeef",
+      secret: "",
+      verify: () => {
+        verified += 1;
+        return { ok: true };
+      },
+      parse: () => {
+        parsed += 1;
+        throw new Error("parsed");
+      },
+    });
+    assert.equal(screened.ok, false);
+    if (!screened.ok) {
+      assert.equal(screened.reason, "unconfigured");
+      assert.equal(screened.message, WEBHOOK_NOT_ENABLED);
+    }
+    assert.equal(parsed, 0);
+    assert.equal(verified, 0);
+  });
+
   it("rejects a bad webhook signature before parsing the body", () => {
     const event = {
       eventId: "evt_demo_01",
@@ -713,7 +759,132 @@ describe("payment attempts, webhooks, and demo refunds", () => {
     assert.equal(sql.includes("payment_refunds_provider_reference_uidx"), true);
     assert.equal(sql.includes("enable row level security"), true);
     assert.equal(/create policy/i.test(sql), false);
+    assert.equal(/create function/i.test(sql), false);
+    assert.equal(/create type/i.test(sql), false);
+    assert.equal(sql.includes("check (provider = 'demo')"), true);
     assert.equal(sql.includes("check (simulated)"), true);
     assert.equal(sql.includes("refund_window_days"), true);
+    assert.equal(sql.includes("refund_approver"), true);
+    assert.equal(sql.includes("refund_allow_partial"), true);
+    assert.equal(sql.includes("refund_blocks_issued_voucher"), true);
+
+    const rollback = readFileSync(
+      new URL("../supabase/payments-attempts-rollback.sql", import.meta.url),
+      "utf8",
+    );
+    assert.match(rollback, /^begin;/m);
+    assert.match(rollback, /^commit;/m);
+    assert.match(rollback, /drop table if exists public\.payment_refunds/i);
+    assert.match(rollback, /drop table if exists public\.payment_attempts/i);
+    assert.match(rollback, /drop column if exists refund_window_days/i);
+    assert.match(rollback, /drop column if exists refund_approver/i);
+    assert.match(rollback, /drop column if exists refund_allow_partial/i);
+    assert.match(rollback, /drop column if exists refund_blocks_issued_voucher/i);
+    assert.match(rollback, /drop policy if exists/i);
+    assert.match(rollback, /revoke all privileges/i);
+    assert.equal(/insert\s+into/i.test(rollback), false);
+    assert.equal(/refund_window_days\s*=/.test(rollback), false);
+
+    const roots = ["../lib/payments", "../app/api/payments", "../lib/settlements"];
+    const sources: string[] = [];
+    for (const relative of roots) {
+      const directory = new URL(relative, import.meta.url);
+      const stack = [directory.pathname];
+      while (stack.length > 0) {
+        const current = stack.pop();
+        if (!current) {
+          continue;
+        }
+        for (const entry of readdirSync(current)) {
+          const full = path.join(current, entry);
+          if (statSync(full).isDirectory()) {
+            stack.push(full);
+            continue;
+          }
+          if (full.endsWith(".ts") || full.endsWith(".tsx")) {
+            sources.push(readFileSync(full, "utf8"));
+          }
+        }
+      }
+    }
+    const joined = sources.join("\n");
+    assert.equal(/payout/i.test(joined), false);
+    assert.equal(/merchant/i.test(joined), false);
+  });
+
+  it("fails closed for an unknown provider and a bad webhook without an outbound call", async () => {
+    const calls: string[] = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      calls.push(String(input));
+      throw new Error("payment test called the network");
+    }) as typeof fetch;
+    const previousProvider = process.env.PAYMENT_PROVIDER;
+    const previousSecret = process.env.PAYMENT_WEBHOOK_SECRET;
+    try {
+      process.env.PAYMENT_PROVIDER = "cardcom";
+      delete process.env.PAYMENT_WEBHOOK_SECRET;
+      const { POST: confirm } = await import("../app/api/payments/confirm/route");
+      const closed = await confirm(
+        new Request("http://local.test/api/payments/confirm", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            orderId: ORDER_ID,
+            accessToken: ORDER_ID,
+            outcome: "success",
+          }),
+        }),
+      );
+      assert.equal(closed.status, 400);
+      const closedBody = (await closed.json()) as { error?: string };
+      assert.match(closedBody.error ?? "", /אינו זמין/);
+
+      process.env.PAYMENT_PROVIDER = "demo";
+      const { POST: webhook } = await import("../app/api/payments/webhook/route");
+      const unsigned = await webhook(
+        new Request("http://local.test/api/payments/webhook", {
+          method: "POST",
+          body: "{\"eventId\":\"evt_demo_closed\"}",
+        }),
+      );
+      assert.equal(unsigned.status, 503);
+      const unsignedBody = (await unsigned.json()) as { error?: string };
+      assert.equal(unsignedBody.error, WEBHOOK_NOT_ENABLED);
+
+      process.env.PAYMENT_WEBHOOK_SECRET = "test-webhook-secret";
+      const raw = "{\"eventId\":\"evt_demo_bad\"}";
+      const forged = await webhook(
+        new Request("http://local.test/api/payments/webhook", {
+          method: "POST",
+          headers: { [WEBHOOK_SIGNATURE_HEADER]: "sha256=deadbeef" },
+          body: raw,
+        }),
+      );
+      assert.equal(forged.status, 400);
+      const forgedBody = (await forged.json()) as { error?: string };
+      assert.equal(forgedBody.error, WEBHOOK_BAD_SIGNATURE);
+
+      process.env.PAYMENT_PROVIDER = "cardcom";
+      const live = await webhook(
+        new Request("http://local.test/api/payments/webhook", {
+          method: "POST",
+          headers: {
+            [WEBHOOK_SIGNATURE_HEADER]: `sha256=${signWebhookBody(raw, "test-webhook-secret")}`,
+          },
+          body: raw,
+        }),
+      );
+      assert.equal(live.status, 503);
+      const liveBody = (await live.json()) as { error?: string };
+      assert.equal(liveBody.error, PAYMENTS_LIVE_NOT_ENABLED);
+      assert.equal(calls.length, 0);
+    } finally {
+      globalThis.fetch = original;
+      if (previousProvider === undefined) delete process.env.PAYMENT_PROVIDER;
+      else process.env.PAYMENT_PROVIDER = previousProvider;
+      if (previousSecret === undefined) delete process.env.PAYMENT_WEBHOOK_SECRET;
+      else process.env.PAYMENT_WEBHOOK_SECRET = previousSecret;
+    }
   });
 });
