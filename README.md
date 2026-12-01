@@ -26,6 +26,7 @@ Next.js 16 (App Router), React 19, TypeScript, Supabase, Tailwind CSS 4, Vercel.
 - `NEXT_PUBLIC_APP_URL` (אופציונלי)
 - `PAYMENT_PROVIDER` (אופציונלי. ריק = תשלום הדגמה)
 - `LEGAL_DRAFTS_ENABLED` (אופציונלי. כבוי אם לא הוגדר. מציג טיוטות משפטיות והודעות איסוף)
+- `SETTLEMENTS_ENABLED` (אופציונלי. ריק = התחשבנות סגורה)
 
 ## בסיס הנתונים
 
@@ -47,7 +48,7 @@ Next.js 16 (App Router), React 19, TypeScript, Supabase, Tailwind CSS 4, Vercel.
 10. `supabase/custom-gifts.sql`
 11. `supabase/demo-checkout.sql`
 12. `supabase/vouchers.sql`
-13. `supabase/settlements.sql`
+13. `supabase/settlements.sql` — לא הורץ ב־Production של הפיילוט. לא מריצים אותו עד אישור. המסכים וה־API של ההתחשבנות סגורים כל עוד `SETTLEMENTS_ENABLED` לא הוגדר במפורש ל־`true`.
 
 Production כבר בלי מדיניות על events ועל event_gifts. זה מצב הסיום של `supabase/events-anon-read.sql`, ולכן הקובץ לא נמצא ברשימת ה-SQL ל-Production. הוא נשאר בסדר המקומי וב-CI, כי הרצה חוזרת של `supabase/schema.sql` פותחת את הקריאה מחדש. לא מריצים את `supabase/fix-public-read.sql`.
 
@@ -56,6 +57,13 @@ Production כבר בלי מדיניות על events ועל event_gifts. זה מ�
 14. `supabase/demo-seed.sql`
 
 מחיקה של שורות ההדגמה בלבד: `supabase/demo-cleanup.sql`. פרטי הכניסה והמסלול: `docs/DEMO.md`.
+
+מחכים לאישור, ולא מריצים אותם בפיילוט:
+
+- `supabase/pilot-feedback.sql` — טבלת משוב. בלי הטבלה, `/feedback` נשאר סגור.
+- `supabase/pilot-isolate-test-data.sql` — הצעת בידוד. החלק שכותב בהערה ומסתיים ב־`ROLLBACK`.
+
+`supabase/readonly/test-data-inventory.sql` הוא `SELECT` בלבד. רשימת החנויות והאירועים: `docs/pilot/test-data-inventory.md`.
 
 ## פקודות
 
@@ -71,6 +79,9 @@ npm run verify:checkout
 npm run verify:vouchers
 npm run verify:settlements
 npm run verify:legal
+npm run verify:pilot
+npm run verify:preview-guard
+npm run verify:health
 npm run test:e2e
 node scripts/hash-demo-access.mjs
 ```

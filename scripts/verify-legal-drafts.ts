@@ -62,7 +62,12 @@ describe("legal draft flag", () => {
     assert.equal(legalDraftPathHidden("/legal/privacy", true), false);
     assert.equal(legalDraftPathHidden("/e/demo-event/details", false), false);
     assert.equal(legalDraftPathHidden("/", false), false);
-    assert.match(read("proxy.ts"), /legalDraftPathHidden/);
+    const proxy = read("proxy.ts");
+    assert.match(proxy, /legalDraftPathHidden/);
+    assert.match(proxy, /status: 404/);
+    assert.ok(proxy.indexOf("legalDraftPathHidden") < proxy.indexOf("betaGateModeFromEnv()"));
+    assert.equal(legalDraftPathHidden("/legal", legalDraftsEnabled(undefined)), true);
+    assert.equal(legalDraftPathHidden("/legal/privacy", legalDraftsEnabled("")), true);
   });
 });
 
@@ -150,6 +155,9 @@ describe("legal draft wiring", () => {
       assert.match(source, /legalDrafts = false/);
     }
 
+    const guestForm = read("app/e/[slug]/details/guest-details-form.tsx");
+    assert.equal(guestForm.includes("אני רוצה לקבל אישור על המתנה"), false);
+    assert.match(guestForm, /wantReceipt: false/);
     assert.match(read("components/legal/collection-notice.tsx"), /if \(!notice\)/);
     assert.doesNotMatch(read("app/page.tsx"), /\/legal/);
   });

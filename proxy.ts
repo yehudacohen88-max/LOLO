@@ -3,18 +3,34 @@ import type { NextRequest } from "next/server";
 import {
   BETA_SESSION_COOKIE,
   betaGateModeFromEnv,
+  isUngatedPath,
   readBetaSessionValue,
   safeNextPath,
 } from "@/lib/beta/gate";
 import { isGuestDirectAccess } from "@/lib/beta/guest-access";
 import { legalDraftPathHidden, legalDraftsEnabledFromEnv } from "@/lib/legal/flag";
+import { settlementsEnabled } from "@/lib/settlements/availability";
 
 function destination(request: NextRequest) {
   return safeNextPath(`${request.nextUrl.pathname}${request.nextUrl.search}`);
 }
 
+function closedSettlementPage(pathname: string) {
+  return (
+    pathname === "/admin/settlements" ||
+    pathname.startsWith("/admin/settlements/") ||
+    pathname === "/store/settlements" ||
+    pathname.startsWith("/store/settlements/")
+  );
+}
+
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
+  if (!settlementsEnabled() && closedSettlementPage(pathname)) {
+    const missing = request.nextUrl.clone();
+    missing.pathname = "/settlements-unavailable";
+    return NextResponse.rewrite(missing);
+  }
   if (legalDraftPathHidden(pathname, legalDraftsEnabledFromEnv())) {
     return new NextResponse("העמוד לא נמצא", {
       status: 404,
@@ -44,7 +60,7 @@ export async function proxy(request: NextRequest) {
     }
   }
 
-  if (pathname === "/beta" || pathname === "/api/beta/login") {
+  if (isUngatedPath(pathname)) {
     return NextResponse.next();
   }
 
