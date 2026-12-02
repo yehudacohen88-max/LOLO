@@ -354,3 +354,40 @@ describe("settlement API routes stay closed and move no money", () => {
     assert.match(body, /rpc\("mark_settlement_paid"/);
   });
 });
+
+describe("settlement SQL order and rollback", () => {
+  const settlements = read("../supabase/settlements.sql");
+  const excludeRollback = read("../supabase/settlement-exclude-demo-rollback.sql");
+  const settlementsRollback = read("../supabase/settlements-rollback.sql");
+  const strip = (source: string) => source.replace(/--.*$/gm, "").replace(/\$\$[\s\S]*?\$\$/g, "");
+
+  it("refuses to re-run settlements.sql over settlement-exclude-demo.sql", () => {
+    const guard = settlements.indexOf("settlements_sql_superseded_run_exclude_demo_rollback_first");
+    assert.ok(guard > 0);
+    assert.ok(guard < settlements.indexOf("create table if not exists public.settlements ("));
+    for (const name of ["settlement_split", "settlement_lines_guard", "create_store_settlement"]) {
+      const at = settlements.indexOf(`create or replace function public.${name}(`);
+      const wrap = settlements.lastIndexOf("if to_regprocedure('public.settlement_rounding_rule()') is null then", at);
+      assert.ok(wrap > 0 && at - wrap < 200, `${name} is not skipped when the newer version is applied`);
+    }
+  });
+
+  it("keeps both rollbacks guarded and free of top-level row writes", () => {
+    for (const source of [excludeRollback, settlementsRollback]) {
+      assert.match(source, /NEEDS APPROVAL/);
+      assert.match(source, /lolo\.rollback_discard_data/);
+      assert.doesNotMatch(strip(source), /\b(insert\s+into|update\s+public\.\w+\s+set|delete\s+from|truncate)\b/i);
+    }
+    assert.match(excludeRollback, /rollback_blocked_settlement_settings_have_values/);
+    assert.match(settlementsRollback, /rollback_blocked_settlements_exist/);
+    assert.match(settlementsRollback, /rollback_blocked_run_exclude_demo_rollback_first/);
+  });
+
+  it("restores the original functions word for word", () => {
+    for (const name of ["settlement_split", "settlement_lines_guard", "create_store_settlement"]) {
+      const start = settlements.indexOf(`create or replace function public.${name}(`);
+      const original = settlements.slice(start, settlements.indexOf("\n$$", start) + 3);
+      assert.ok(excludeRollback.includes(original), `${name} differs from settlements.sql`);
+    }
+  });
+});
