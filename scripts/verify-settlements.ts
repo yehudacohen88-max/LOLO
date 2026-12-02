@@ -12,7 +12,7 @@ import {
 import { buildFinanceOverview, buildStoreBalances } from "../lib/settlements/overview";
 import { parseSettlementPolicyInput } from "../lib/settlements/policy-input";
 import { resolvePaymentTermsDays } from "../lib/settlements/policy";
-import { manualPayoutProvider } from "../lib/settlements/payout";
+import { manualOperatorMark } from "../lib/settlements/operator-mark";
 import { buildReconciliation, reconciliationBalances } from "../lib/settlements/reconcile";
 import { DEMO_SECTION_LABEL, settlementReportCsv } from "../lib/settlements/report-csv";
 import { SETTLEMENT_ROUNDING_RULE } from "../lib/settlements/rounding";
@@ -581,21 +581,21 @@ describe("statement totals reconcile and demo is labeled", () => {
   });
 });
 
-describe("manual payout provider", () => {
+describe("manual operator mark recorder", () => {
   it("records the operator mark and does not call the network", async () => {
     const calls: string[] = [];
     const original = globalThis.fetch;
     globalThis.fetch = async () => {
       calls.push("fetch");
-      throw new Error("payout provider called the network");
+      throw new Error("operator mark recorder called the network");
     };
     try {
-      const receipt = await manualPayoutProvider.recordOperatorMark({
+      const receipt = await manualOperatorMark.recordOperatorMark({
         settlementId: "settlement-1",
         reference: "transfer-1",
         method: "manual",
       });
-      assert.equal(manualPayoutProvider.movesMoney, false);
+      assert.equal(manualOperatorMark.movesMoney, false);
       assert.equal(receipt.recorded, true);
       assert.equal(receipt.movedMoney, false);
       assert.equal(receipt.externalCall, false);

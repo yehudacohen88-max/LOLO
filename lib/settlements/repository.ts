@@ -8,7 +8,7 @@ import {
   listAdminStores,
 } from "@/lib/admin/stores";
 import { roundMoney } from "@/lib/money";
-import { manualPayoutProvider } from "@/lib/settlements/payout";
+import { manualOperatorMark } from "@/lib/settlements/operator-mark";
 import { buildFinanceOverview, buildStoreBalances } from "@/lib/settlements/overview";
 import {
   loadOverviewRedemptions,
@@ -367,7 +367,7 @@ export async function markSettlementPaid(
   method: SettlementMethod | null,
 ) {
   assertSettlementsEnabled();
-  const recorded = await manualPayoutProvider.recordOperatorMark({
+  const recorded = await manualOperatorMark.recordOperatorMark({
     settlementId,
     reference,
     method,
