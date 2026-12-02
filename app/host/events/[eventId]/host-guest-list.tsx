@@ -8,6 +8,7 @@ import { absoluteAppUrl } from "@/lib/app-url";
 import type { EventGuest } from "@/lib/host/guest-fields";
 import { buildInvitationMessage } from "@/lib/host/invitation-message";
 import { whatsappInviteUrl } from "@/lib/invite/whatsapp";
+import LegalCollectionNotice from "@/components/legal/collection-notice";
 
 type HostGuestListProps = {
   eventId: string;
@@ -16,6 +17,7 @@ type HostGuestListProps = {
   guests: EventGuest[];
   invitationGreeting?: string;
   disabled?: boolean;
+  legalDrafts?: boolean;
 };
 
 export default function HostGuestList({
@@ -25,6 +27,7 @@ export default function HostGuestList({
   guests,
   invitationGreeting = "",
   disabled = false,
+  legalDrafts = false,
 }: HostGuestListProps) {
   const router = useRouter();
   const [name, setName] = useState("");
@@ -206,6 +209,7 @@ export default function HostGuestList({
         </ul>
       )}
 
+      <LegalCollectionNotice enabled={legalDrafts} kind="host" className={styles.help} />
       <form onSubmit={addGuest} className={styles.form}>
         <label className={styles.field}>
           <span>שם האורח</span>
