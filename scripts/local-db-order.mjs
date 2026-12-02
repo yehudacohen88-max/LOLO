@@ -76,4 +76,8 @@ export const skippedSql = {
     "do-not-run: header says Do not run. Restores anonymous reads of events and gifts.",
   "supabase/demo-cleanup.sql":
     "manual local cleanup only. Deletes demo rows. Not an install step and not run by CI.",
+  "supabase/payments-attempts-rollback.sql":
+    "rollback only: undoes payments-attempts.sql. Never an install step and not run by CI.",
+  "supabase/pilot-demo-voucher-guard-rollback.sql":
+    "rollback only: undoes pilot-demo-voucher-guard.sql. Never an install step and not run by CI.",
 };
