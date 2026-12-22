@@ -26,6 +26,17 @@ export class MemoryDocumentStore implements DocumentStore {
     );
   }
 
+  async findOpenByOrder(orderId: string) {
+    return (
+      this.rows.find(
+        (row) =>
+          row.orderId === orderId &&
+          (row.kind === "receipt" || row.kind === "invoice") &&
+          row.status === "issued",
+      ) ?? null
+    );
+  }
+
   async findCredit(originalId: string) {
     return (
       this.rows.find((row) => row.kind === "credit" && row.relatedDocumentId === originalId) ?? null
@@ -38,6 +49,31 @@ export class MemoryDocumentStore implements DocumentStore {
 
   async insert(document: NewDocument) {
     const sealed = this.seal(document);
+    if (sealed.kind === "credit" && sealed.relatedDocumentId) {
+      const existingCredit =
+        this.rows.find(
+          (row) => row.kind === "credit" && row.relatedDocumentId === sealed.relatedDocumentId,
+        ) ?? null;
+      if (existingCredit) {
+        return existingCredit;
+      }
+    }
+    if (
+      sealed.orderId &&
+      sealed.status === "issued" &&
+      (sealed.kind === "receipt" || sealed.kind === "invoice")
+    ) {
+      const existingOpen =
+        this.rows.find(
+          (row) =>
+            row.orderId === sealed.orderId &&
+            row.kind === sealed.kind &&
+            row.status === "issued",
+        ) ?? null;
+      if (existingOpen) {
+        return existingOpen;
+      }
+    }
     const now = new Date().toISOString();
     const row: StoredDocument = {
       ...sealed,

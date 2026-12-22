@@ -91,6 +91,7 @@ export type NewQueuedMessage = {
 };
 
 export interface NotificationStore {
+  findById(id: string): Promise<NotificationMessage | null>;
   findByKey(key: IdempotencyKey): Promise<NotificationMessage | null>;
   getTemplate(
     eventType: NotificationEventType,
@@ -99,12 +100,17 @@ export interface NotificationStore {
   insertQueued(
     message: NewQueuedMessage,
   ): Promise<{ inserted: NotificationMessage } | { conflict: true }>;
+  claimRetry(id: string, provider: string): Promise<NotificationMessage | null>;
   markSent(
     id: string,
     providerMessageId: string,
     providerResponse: string,
   ): Promise<NotificationMessage>;
-  markFailed(id: string, error: string): Promise<NotificationMessage>;
+  markFailed(
+    id: string,
+    error: string,
+    providerResponse?: string | null,
+  ): Promise<NotificationMessage>;
   list(query: {
     limit: number;
     orderId?: string;

@@ -1,6 +1,10 @@
 import "server-only";
 import { roundMoney } from "@/lib/money";
 import {
+  triggerPaymentCompletedEffects,
+  triggerRefundRecordedEffects,
+} from "@/lib/notifications/wire";
+import {
   cancelUnpaidOrder,
   getOrderById,
   getOrderForGuest,
@@ -123,6 +127,7 @@ export async function confirmDemoCheckout(input: {
     return markOrderFailed(input.orderId, input.accessToken, DEMO_PROVIDER_NAME);
   }
   if (current.paymentStatus === "paid") {
+    await triggerPaymentCompletedEffects(current.id);
     return current;
   }
 
@@ -138,11 +143,13 @@ export async function confirmDemoCheckout(input: {
   if (!recorded.attempt.providerReference || !recorded.attempt.paidAt) {
     throw new Error("אישור התשלום נכשל.");
   }
-  return markOrderPaid(input.orderId, input.accessToken, {
+  const paid = await markOrderPaid(input.orderId, input.accessToken, {
     provider: DEMO_PROVIDER_NAME,
     paymentReference: recorded.attempt.providerReference,
     paidAt: recorded.attempt.paidAt,
   });
+  await triggerPaymentCompletedEffects(paid.id);
+  return paid;
 }
 
 export async function applyDemoWebhook(event: DemoPaymentEvent) {
@@ -196,6 +203,7 @@ export async function applyDemoWebhook(event: DemoPaymentEvent) {
     throw new Error("אישור התשלום נכשל.");
   }
   if (order.paymentStatus === "paid") {
+    await triggerPaymentCompletedEffects(order.id);
     return { replayed: recorded.replayed, paidAt: order.paidAt };
   }
   const paid = await markOrderPaidFromVerifiedEvent(order.id, {
@@ -203,6 +211,7 @@ export async function applyDemoWebhook(event: DemoPaymentEvent) {
     paymentReference: recorded.attempt.providerReference,
     paidAt: recorded.attempt.paidAt,
   });
+  await triggerPaymentCompletedEffects(paid.id);
   return { replayed: recorded.replayed, paidAt: paid.paidAt };
 }
 
@@ -282,6 +291,7 @@ export async function refundDemoOrder(input: {
     await cancelVoucher(voucherId);
   }
   const saved = await insertRefund(planned);
+  await triggerRefundRecordedEffects(saved.orderId);
   return { ...saved, replayed: false };
 }
 

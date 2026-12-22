@@ -23,6 +23,15 @@ export class MemoryNotificationStore implements NotificationStore {
     return row;
   }
 
+  async findById(id: string) {
+    for (const row of this.rows.values()) {
+      if (row.id === id) {
+        return row;
+      }
+    }
+    return null;
+  }
+
   async findByKey(key: IdempotencyKey) {
     return this.rows.get(keyOf(key)) ?? null;
   }
@@ -89,11 +98,24 @@ export class MemoryNotificationStore implements NotificationStore {
     return this.snapshot(row);
   }
 
-  async markFailed(id: string, error: string) {
+  async claimRetry(id: string, provider: string) {
+    const row = await this.findById(id);
+    if (!row || row.status !== "failed") {
+      return null;
+    }
+    row.status = "queued";
+    row.provider = provider;
+    row.error = null;
+    row.simulated = provider === "simulated" ? true : row.simulated;
+    row.updatedAt = new Date().toISOString();
+    return this.snapshot(row);
+  }
+
+  async markFailed(id: string, error: string, providerResponse: string | null = null) {
     const row = this.require(id);
     row.status = "failed";
     row.error = error;
-    row.providerResponse = null;
+    row.providerResponse = providerResponse;
     row.updatedAt = new Date().toISOString();
     return this.snapshot(row);
   }

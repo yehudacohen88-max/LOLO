@@ -1,6 +1,10 @@
 import "server-only";
 import { roundMoney } from "@/lib/money";
 import {
+  triggerVoucherIssuedEffects,
+  triggerVoucherRedeemedEffects,
+} from "@/lib/notifications/wire";
+import {
   generateStoreAccessCode,
   hashStoreAccessCode,
   storeAccessCodeMatches,
@@ -497,10 +501,14 @@ export async function issueGiftVoucher(input: {
           );
         }
       }
+      const idempotent = payload.idempotent === true;
+      if (!idempotent) {
+        await triggerVoucherIssuedEffects(issuedId);
+      }
       return {
         id: issuedId,
         amount: issuedAmount,
-        idempotent: payload.idempotent === true,
+        idempotent,
       };
     }
 
@@ -629,6 +637,7 @@ export async function redeemVoucher(input: {
     throwVoucherDbError(error);
   }
   const payload = data as {
+    redemptionId?: string;
     amount?: number | string;
     remainingAmount?: number | string;
     status?: string;
@@ -640,6 +649,12 @@ export async function redeemVoucher(input: {
   const voucherId = String(payload.voucherId);
   const fresh = await loadVoucherBy("id", voucherId);
   const redemptions = await loadRedemptions(voucherId);
+  const redemptionId = payload.redemptionId
+    ? String(payload.redemptionId)
+    : redemptions.at(-1)?.id ?? null;
+  if (redemptionId) {
+    await triggerVoucherRedeemedEffects(redemptionId);
+  }
   const balance = fresh
     ? balanceFrom(fresh, redemptions)
     : buildVoucherBalance({
@@ -651,6 +666,7 @@ export async function redeemVoucher(input: {
         redemptions: redemptions.map(redemptionView),
       });
   return {
+    redemptionId,
     voucherId,
     amount: money(payload.amount),
     remainingAmount: balance.remainingAmount,
