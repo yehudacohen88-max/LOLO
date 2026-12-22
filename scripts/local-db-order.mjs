@@ -80,4 +80,8 @@ export const skippedSql = {
     "rollback only: undoes payments-attempts.sql. Never an install step and not run by CI.",
   "supabase/pilot-demo-voucher-guard-rollback.sql":
     "rollback only: undoes pilot-demo-voucher-guard.sql. Never an install step and not run by CI.",
+  "supabase/settlements-rollback.sql":
+    "rollback only: undoes settlements.sql. Never an install step and not run by CI.",
+  "supabase/settlement-exclude-demo-rollback.sql":
+    "rollback only: undoes settlement-exclude-demo.sql. Never an install step and not run by CI.",
 };

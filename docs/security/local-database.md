@@ -80,6 +80,8 @@ Step 27 is local test data. It is not part of deploy. It runs only in the `full`
 | `supabase/demo-cleanup.sql` | Manual local cleanup. It deletes demo rows. It is not an install step. |
 | `supabase/payments-attempts-rollback.sql` | Rollback for `payments-attempts.sql`. Never an install step. |
 | `supabase/pilot-demo-voucher-guard-rollback.sql` | Rollback for `pilot-demo-voucher-guard.sql`. Never an install step. |
+| `supabase/settlements-rollback.sql` | Rollback for `settlements.sql`. Never an install step. |
+| `supabase/settlement-exclude-demo-rollback.sql` | Rollback for `settlement-exclude-demo.sql`. Never an install step. |
 
 Commented SQL in `docs/upload-rate-limit-proposal.md` is not a database file and is not applied.
 
