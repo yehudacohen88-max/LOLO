@@ -87,6 +87,19 @@ function throwQuery(error: { code?: string; message?: string }, label: string): 
 }
 
 export class SupabaseNotificationStore implements NotificationStore {
+  async findById(id: string) {
+    const supabase = getSupabaseServiceClient();
+    const { data, error } = await supabase
+      .from("notification_messages")
+      .select("*")
+      .eq("id", id)
+      .maybeSingle();
+    if (error) {
+      throwQuery(error, "notification lookup by id failed");
+    }
+    return data ? mapMessage(data as MessageRow) : null;
+  }
+
   async findByKey(key: IdempotencyKey) {
     const supabase = getSupabaseServiceClient();
     const { data, error } = await supabase
@@ -185,14 +198,34 @@ export class SupabaseNotificationStore implements NotificationStore {
     return mapped;
   }
 
-  async markFailed(id: string, errorText: string) {
+  async claimRetry(id: string, provider: string) {
+    const supabase = getSupabaseServiceClient();
+    const { data, error } = await supabase
+      .from("notification_messages")
+      .update({
+        status: "queued",
+        provider,
+        error: null,
+        simulated: provider === "simulated",
+      })
+      .eq("id", id)
+      .eq("status", "failed")
+      .select("*")
+      .maybeSingle();
+    if (error) {
+      throwQuery(error, "notification retry claim failed");
+    }
+    return data ? mapMessage(data as MessageRow) : null;
+  }
+
+  async markFailed(id: string, errorText: string, providerResponse: string | null = null) {
     const supabase = getSupabaseServiceClient();
     const { data, error } = await supabase
       .from("notification_messages")
       .update({
         status: "failed",
         error: errorText,
-        provider_response: null,
+        provider_response: providerResponse,
       })
       .eq("id", id)
       .select("*")
@@ -386,4 +419,102 @@ export async function listNotificationMessages(query: {
   status?: NotificationStatus;
 }) {
   return new SupabaseNotificationStore().list(query);
+}
+
+function isMissingHostIdentityRelation(error: { code?: string; message?: string }) {
+  const code = error.code ?? "";
+  const message = (error.message ?? "").toLowerCase();
+  return (
+    code === "42P01" ||
+    code === "PGRST205" ||
+    message.includes("host_identity_events") ||
+    message.includes("host_identities")
+  );
+}
+
+/**
+ * Resolves the linked host email for an event, if any.
+ * Returns empty string when no host email is linked or the identity schema is absent.
+ */
+export async function loadEventHostEmail(eventId: string): Promise<string> {
+  const supabase = getSupabaseServiceClient();
+  const link = await supabase
+    .from("host_identity_events")
+    .select("host_identity_id")
+    .eq("event_id", eventId)
+    .limit(1)
+    .maybeSingle();
+  if (link.error) {
+    if (isMissingHostIdentityRelation(link.error)) {
+      return "";
+    }
+    console.error("[LOLO] notification host link lookup failed", {
+      code: link.error.code,
+      message: link.error.message,
+    });
+    return "";
+  }
+  const identityId = (link.data as { host_identity_id?: string } | null)?.host_identity_id;
+  if (!identityId) {
+    return "";
+  }
+  const identity = await supabase
+    .from("host_identities")
+    .select("email")
+    .eq("id", identityId)
+    .maybeSingle();
+  if (identity.error) {
+    if (isMissingHostIdentityRelation(identity.error)) {
+      return "";
+    }
+    console.error("[LOLO] notification host identity lookup failed", {
+      code: identity.error.code,
+      message: identity.error.message,
+    });
+    return "";
+  }
+  const email = (identity.data as { email?: string | null } | null)?.email;
+  return typeof email === "string" ? email.trim().toLowerCase() : "";
+}
+
+export async function loadOrderHostEmail(orderId: string): Promise<string> {
+  const supabase = getSupabaseServiceClient();
+  const { data, error } = await supabase
+    .from("orders")
+    .select("event_id")
+    .eq("id", orderId)
+    .maybeSingle();
+  if (error || !data) {
+    return "";
+  }
+  const eventId = (data as { event_id?: string | null }).event_id;
+  return eventId ? loadEventHostEmail(eventId) : "";
+}
+
+export async function loadVoucherHostEmail(voucherId: string): Promise<string> {
+  const supabase = getSupabaseServiceClient();
+  const { data, error } = await supabase
+    .from("vouchers")
+    .select("event_id")
+    .eq("id", voucherId)
+    .maybeSingle();
+  if (error || !data) {
+    return "";
+  }
+  const eventId = (data as { event_id?: string | null }).event_id;
+  return eventId ? loadEventHostEmail(eventId) : "";
+}
+
+export async function loadRedemptionHostEmail(redemptionId: string): Promise<string> {
+  const supabase = getSupabaseServiceClient();
+  const { data, error } = await supabase
+    .from("redemptions")
+    .select("voucher_id")
+    .eq("id", redemptionId)
+    .maybeSingle();
+  if (error || !data) {
+    return "";
+  }
+  const voucherId = (data as { voucher_id?: string | null }).voucher_id;
+  return voucherId ? loadVoucherHostEmail(voucherId) : "";
 }

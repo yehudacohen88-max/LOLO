@@ -94,6 +94,7 @@ export type NewDocument = Omit<StoredDocument, "id" | "createdAt" | "updatedAt">
 
 export interface DocumentStore {
   findOpen(orderId: string, kind: "receipt" | "invoice"): Promise<StoredDocument | null>;
+  findOpenByOrder(orderId: string): Promise<StoredDocument | null>;
   findCredit(originalId: string): Promise<StoredDocument | null>;
   findById(id: string): Promise<StoredDocument | null>;
   insert(document: NewDocument): Promise<StoredDocument>;

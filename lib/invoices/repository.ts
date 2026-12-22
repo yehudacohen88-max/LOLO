@@ -128,6 +128,23 @@ export class SupabaseDocumentStore implements DocumentStore {
     return data ? mapDocument(data as DocumentRow) : null;
   }
 
+  async findOpenByOrder(orderId: string) {
+    const supabase = getSupabaseServiceClient();
+    const { data, error } = await supabase
+      .from("documents")
+      .select("*")
+      .eq("order_id", orderId)
+      .in("kind", ["receipt", "invoice"])
+      .eq("status", "issued")
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (error) {
+      throwQuery(error, "open document lookup failed");
+    }
+    return data ? mapDocument(data as DocumentRow) : null;
+  }
+
   async findCredit(originalId: string) {
     const supabase = getSupabaseServiceClient();
     const { data, error } = await supabase
@@ -293,4 +310,19 @@ export async function loadDocumentOrder(orderId: string): Promise<DocumentOrder 
 
 export async function listDocuments(query: { limit: number; orderId?: string }) {
   return new SupabaseDocumentStore().list(query);
+}
+
+export async function orderHasRecordedRefund(orderId: string): Promise<boolean> {
+  const supabase = getSupabaseServiceClient();
+  const { data, error } = await supabase
+    .from("payment_refunds")
+    .select("id")
+    .eq("order_id", orderId)
+    .eq("status", "recorded")
+    .limit(1)
+    .maybeSingle();
+  if (error) {
+    throwQuery(error, "refund lookup for document credit failed");
+  }
+  return Boolean(data);
 }
