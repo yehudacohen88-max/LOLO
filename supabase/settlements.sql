@@ -29,6 +29,20 @@
 -- SETTLEMENT_PENDING while any redemption is still pending, SETTLED when all
 -- are settled, and back to REDEEMED if a pending batch is cancelled.
 
+-- Re-run guard. After supabase/settlement-exclude-demo.sql has been applied,
+-- running this file again would put back its older settlement functions
+-- (null commission = 0%, null terms = due now). Refuse instead. To go back on
+-- purpose, run supabase/settlement-exclude-demo-rollback.sql first.
+-- The SQL Editor runs the whole file as one transaction, so this error stops
+-- every statement below. With psql use: psql -1 -v ON_ERROR_STOP=1 -f ...
+do $$
+begin
+  if to_regprocedure('public.settlement_rounding_rule()') is not null then
+    raise exception 'settlements_sql_superseded_run_exclude_demo_rollback_first';
+  end if;
+end;
+$$;
+
 create table if not exists public.settlements (
   id uuid primary key default gen_random_uuid(),
   store_id uuid not null references public.stores (id) on delete restrict,
@@ -276,6 +290,12 @@ create index if not exists settlements_status_due_idx
 create index if not exists settlement_lines_settlement_id_idx
   on public.settlement_lines (settlement_id, redeemed_at);
 
+-- Skipped when supabase/settlement-exclude-demo.sql is already applied, so a
+-- re-run outside one transaction cannot put back the older rules.
+do $wrap$
+begin
+  if to_regprocedure('public.settlement_rounding_rule()') is null then
+    execute $fn$
 create or replace function public.settlement_split(p_gross numeric, p_percent numeric)
 returns table (
   gross_amount numeric,
@@ -305,7 +325,11 @@ begin
   payable_amount := v_gross - v_commission;
   return next;
 end;
-$$;
+$$
+$fn$;
+  end if;
+end;
+$wrap$;
 
 create or replace function public.settlement_payload(p_id uuid, p_idempotent boolean)
 returns jsonb
@@ -536,6 +560,12 @@ begin
 end;
 $$;
 
+-- Skipped when supabase/settlement-exclude-demo.sql is already applied, so a
+-- re-run outside one transaction cannot put back the older rules.
+do $wrap$
+begin
+  if to_regprocedure('public.settlement_rounding_rule()') is null then
+    execute $fn$
 create or replace function public.settlement_lines_guard()
 returns trigger
 language plpgsql
@@ -648,7 +678,11 @@ begin
 
   return new;
 end;
-$$;
+$$
+$fn$;
+  end if;
+end;
+$wrap$;
 
 create or replace function public.settlement_lines_claim()
 returns trigger
@@ -767,6 +801,12 @@ before delete on public.settlement_lines
 for each row
 execute procedure public.settlements_block_delete();
 
+-- Skipped when supabase/settlement-exclude-demo.sql is already applied, so a
+-- re-run outside one transaction cannot put back the older rules.
+do $wrap$
+begin
+  if to_regprocedure('public.settlement_rounding_rule()') is null then
+    execute $fn$
 create or replace function public.create_store_settlement(
   p_store_id uuid,
   p_idempotency_key uuid
@@ -968,7 +1008,11 @@ exception
     end if;
     raise exception 'settlement_redemption_taken';
 end;
-$$;
+$$
+$fn$;
+  end if;
+end;
+$wrap$;
 
 create or replace function public.mark_settlement_paid(
   p_settlement_id uuid,
