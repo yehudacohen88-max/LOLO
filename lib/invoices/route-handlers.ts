@@ -1,5 +1,12 @@
 import { NextResponse } from "next/server";
 import { getAdminSession } from "@/lib/admin/session";
+import type { AuditWriter } from "@/lib/audit/record";
+import {
+  AUDIT_ACTIONS,
+  auditActor,
+  auditSubject,
+  recordSensitiveAudit,
+} from "@/lib/audit/sensitive";
 import { isUuid, jsonAdminError, parseListLimit } from "@/lib/notifications/http";
 import {
   listDocuments,
@@ -48,7 +55,7 @@ export async function handleDocumentsList(
 
 export async function handleDocumentRetry(
   request: Request,
-  deps?: DocumentRetryDeps,
+  deps?: DocumentRetryDeps & { auditWriter?: AuditWriter },
 ) {
   const session = await getAdminSession();
   if (!session) {
@@ -80,6 +87,21 @@ export async function handleDocumentRetry(
       hasRecordedRefund: orderHasRecordedRefund,
     };
     const result = await retryOrderDocument({ orderId, action }, resolved);
+    await recordSensitiveAudit(
+      {
+        actor: auditActor("admin"),
+        action: AUDIT_ACTIONS.documentRetry,
+        subject: auditSubject("order", orderId),
+        metadata: {
+          documentId: result.document.id,
+          retryAction: action,
+          kind: result.document.kind,
+          status: result.document.status,
+          idempotent: result.idempotent,
+        },
+      },
+      deps?.auditWriter ? { writer: deps.auditWriter } : undefined,
+    );
     return NextResponse.json(result);
   } catch (error) {
     if (error instanceof DocumentRetryError) {

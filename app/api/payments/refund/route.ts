@@ -1,5 +1,11 @@
 import { NextResponse } from "next/server";
 import { getAdminSession } from "@/lib/admin/session";
+import {
+  AUDIT_ACTIONS,
+  auditActor,
+  auditSubject,
+  recordSensitiveAudit,
+} from "@/lib/audit/sensitive";
 import { GUEST_BODY_BYTES, isUuid } from "@/lib/orders/guest-input";
 import { paymentFailureResponse } from "@/lib/payments/http";
 import { readIdempotencyKey } from "@/lib/payments/idempotency";
@@ -62,6 +68,20 @@ export async function POST(request: Request) {
       amount,
       idempotencyKey,
       reason,
+    });
+    await recordSensitiveAudit({
+      actor: auditActor(admin ? "admin" : "guest"),
+      action: AUDIT_ACTIONS.orderRefund,
+      subject: auditSubject("order", record.orderId),
+      metadata: {
+        orderId: record.orderId,
+        amount: record.amount,
+        status: record.status,
+        simulated: record.simulated,
+        provider: record.provider,
+        replayed: record.replayed,
+        hasReason: Boolean(reason),
+      },
     });
     return NextResponse.json({
       id: record.providerReference,

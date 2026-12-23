@@ -1,5 +1,11 @@
 import { NextResponse } from "next/server";
 import { getAdminSession } from "@/lib/admin/session";
+import {
+  AUDIT_ACTIONS,
+  auditActor,
+  auditSubject,
+  recordSensitiveAudit,
+} from "@/lib/audit/sensitive";
 import { jsonFromSettlementError, settlementPilotUnavailable } from "@/lib/settlements/http";
 import { parseCreateSettlementInput } from "@/lib/settlements/input";
 import { createStoreSettlement } from "@/lib/settlements/repository";
@@ -20,6 +26,17 @@ export async function POST(request: Request) {
   try {
     const input = parseCreateSettlementInput(await request.json());
     const result = await createStoreSettlement(input.storeId, input.idempotencyKey);
+    await recordSensitiveAudit({
+      actor: auditActor("admin"),
+      action: AUDIT_ACTIONS.settlementCreate,
+      subject: auditSubject("settlement", result.id),
+      metadata: {
+        settlementId: result.id,
+        storeId: input.storeId,
+        status: result.status,
+        idempotent: result.idempotent,
+      },
+    });
     return NextResponse.json(result);
   } catch (error) {
     return jsonFromSettlementError(error, "יצירת ההתחשבנות נכשלה.");

@@ -1,5 +1,11 @@
 import { NextResponse } from "next/server";
 import { getAdminSession } from "@/lib/admin/session";
+import {
+  AUDIT_ACTIONS,
+  auditActor,
+  auditSubject,
+  recordSensitiveAudit,
+} from "@/lib/audit/sensitive";
 import { isUuid } from "@/lib/vouchers/input";
 import { jsonFromError } from "@/lib/vouchers/http";
 import {
@@ -42,6 +48,14 @@ export async function POST(_request: Request, context: RouteContext) {
 
   try {
     const code = await rotateStoreAccessCode(storeId);
+    await recordSensitiveAudit({
+      actor: auditActor("admin"),
+      action: AUDIT_ACTIONS.storeRedemptionCodeRotate,
+      subject: auditSubject("store", storeId),
+      metadata: {
+        storeId,
+      },
+    });
     return NextResponse.json({ code });
   } catch (error) {
     return jsonFromError(error, "יצירת קוד הכניסה נכשלה.");

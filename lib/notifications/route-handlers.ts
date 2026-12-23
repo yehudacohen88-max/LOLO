@@ -1,5 +1,12 @@
 import { NextResponse } from "next/server";
 import { getAdminSession } from "@/lib/admin/session";
+import type { AuditWriter } from "@/lib/audit/record";
+import {
+  AUDIT_ACTIONS,
+  auditActor,
+  auditSubject,
+  recordSensitiveAudit,
+} from "@/lib/audit/sensitive";
 import { isUuid, jsonAdminError, parseListLimit } from "./http";
 import { listNotificationMessages, SupabaseNotificationStore } from "./repository";
 import {
@@ -62,7 +69,7 @@ export async function handleNotificationsList(
 
 export async function handleNotificationRetry(
   notificationId: string,
-  deps?: NotificationRetryDeps,
+  deps?: NotificationRetryDeps & { auditWriter?: AuditWriter },
 ) {
   const session = await getAdminSession();
   if (!session) {
@@ -79,6 +86,23 @@ export async function handleNotificationRetry(
       store: new SupabaseNotificationStore(),
     };
     const result = await retryNotificationMessage(id, resolved);
+    await recordSensitiveAudit(
+      {
+        actor: auditActor("admin"),
+        action: AUDIT_ACTIONS.notificationRetry,
+        subject: auditSubject("notification", id),
+        metadata: {
+          eventType: result.message.eventType,
+          entityId: result.message.entityId,
+          channel: result.message.channel,
+          status: result.message.status,
+          retried: result.retried,
+          idempotent: result.idempotent,
+          attempts: result.attempts,
+        },
+      },
+      deps?.auditWriter ? { writer: deps.auditWriter } : undefined,
+    );
     return NextResponse.json(result);
   } catch (error) {
     if (error instanceof NotificationRetryError) {

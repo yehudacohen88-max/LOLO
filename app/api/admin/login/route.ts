@@ -7,6 +7,12 @@ import {
   createAdminSessionToken,
 } from "@/lib/admin/session";
 import {
+  AUDIT_ACTIONS,
+  auditActor,
+  auditSubject,
+  recordSensitiveAudit,
+} from "@/lib/audit/sensitive";
+import {
   clearLoginFailures,
   clientIpFromRequest,
   LOGIN_LIMIT_MESSAGE,
@@ -43,6 +49,12 @@ export async function POST(request: Request) {
     const password = typeof body.password === "string" ? body.password : "";
     if (!adminPasswordMatches(password)) {
       recordLoginFailure("admin", ip);
+      await recordSensitiveAudit({
+        actor: auditActor("anonymous"),
+        action: AUDIT_ACTIONS.authAdminLoginFailed,
+        subject: auditSubject("auth", "admin"),
+        metadata: { outcome: "invalid_credentials" },
+      });
       return NextResponse.json({ error: GENERIC_ERROR }, { status: 401 });
     }
 
@@ -50,6 +62,12 @@ export async function POST(request: Request) {
     const jar = await cookies();
     jar.set(ADMIN_SESSION_COOKIE, token, adminSessionCookieOptions());
     clearLoginFailures("admin", ip);
+    await recordSensitiveAudit({
+      actor: auditActor("admin"),
+      action: AUDIT_ACTIONS.authAdminLogin,
+      subject: auditSubject("auth", "admin"),
+      metadata: { outcome: "success" },
+    });
     return NextResponse.json({ ok: true });
   } catch (error) {
     if (isServiceUnavailable(error)) {
@@ -62,6 +80,12 @@ export async function POST(request: Request) {
       message: error instanceof Error ? error.message : "unknown",
     });
     recordLoginFailure("admin", ip);
+    await recordSensitiveAudit({
+      actor: auditActor("anonymous"),
+      action: AUDIT_ACTIONS.authAdminLoginFailed,
+      subject: auditSubject("auth", "admin"),
+      metadata: { outcome: "error" },
+    });
     return NextResponse.json({ error: GENERIC_ERROR }, { status: 401 });
   }
 }

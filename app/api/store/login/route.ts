@@ -1,6 +1,12 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import {
+  AUDIT_ACTIONS,
+  auditActor,
+  auditSubject,
+  recordSensitiveAudit,
+} from "@/lib/audit/sensitive";
+import {
   clearLoginFailures,
   clientIpFromRequest,
   LOGIN_LIMIT_MESSAGE,
@@ -43,18 +49,36 @@ export async function POST(request: Request) {
     const accessCode = typeof body.accessCode === "string" ? body.accessCode : "";
     if (!slug || !accessCode.trim()) {
       recordLoginFailure("store", ip);
+      await recordSensitiveAudit({
+        actor: auditActor("anonymous"),
+        action: AUDIT_ACTIONS.authStoreLoginFailed,
+        subject: slug ? auditSubject("store-slug", slug) : auditSubject("auth", "store"),
+        metadata: { outcome: "invalid_credentials" },
+      });
       return NextResponse.json({ error: GENERIC_ERROR }, { status: 401 });
     }
 
     const storeId = await findStoreForLogin(slug, accessCode);
     if (!storeId) {
       recordLoginFailure("store", ip);
+      await recordSensitiveAudit({
+        actor: auditActor("anonymous"),
+        action: AUDIT_ACTIONS.authStoreLoginFailed,
+        subject: auditSubject("store-slug", slug),
+        metadata: { outcome: "invalid_credentials" },
+      });
       return NextResponse.json({ error: GENERIC_ERROR }, { status: 401 });
     }
 
     const jar = await cookies();
     jar.set(STORE_SESSION_COOKIE, createStoreSessionToken(storeId), storeSessionCookieOptions());
     clearLoginFailures("store", ip);
+    await recordSensitiveAudit({
+      actor: auditActor("store", storeId),
+      action: AUDIT_ACTIONS.authStoreLogin,
+      subject: auditSubject("store", storeId),
+      metadata: { storeId, outcome: "success" },
+    });
     return NextResponse.json({ ok: true });
   } catch (error) {
     if (!(error instanceof VoucherSchemaMissingError) && !isServiceUnavailable(error)) {
