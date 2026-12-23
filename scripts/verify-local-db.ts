@@ -161,5 +161,19 @@ describe(
       assert.equal(demo.response.status, 200);
       assert.equal(demoRows, 1);
     });
+
+    it("blocks anonymous execution of SECURITY DEFINER and hardened public RPCs", async () => {
+      const url = required("NEXT_PUBLIC_SUPABASE_URL").replace(/\/+$/, "");
+      const anon = required("NEXT_PUBLIC_SUPABASE_ANON_KEY");
+      loopback(url);
+
+      for (const rpc of ["rls_auto_enable", "redeem_voucher", "issue_gift_voucher", "voucher_issue_payload"]) {
+        const { response } = await rest(url, anon, `/rest/v1/rpc/${rpc}`, {
+          method: "POST",
+          body: JSON.stringify({}),
+        });
+        assert.equal(response.ok, false, `anon must not execute rpc/${rpc} (status ${response.status})`);
+      }
+    });
   },
 );

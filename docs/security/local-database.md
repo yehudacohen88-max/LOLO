@@ -57,10 +57,11 @@ The order below is the `full` profile. The default `ci` profile is the same list
 21. `supabase/settlements.sql`
 22. `supabase/settlement-exclude-demo.sql`
 23. `supabase/audit-events.sql`
-24. `scripts/audit-demo-vouchers.sql`
-25. `supabase/readonly/test-data-inventory.sql`
-26. `supabase/pilot-isolate-test-data.sql`
-27. `supabase/demo-seed.sql`
+24. `supabase/security-hardening-functions.sql`
+25. `scripts/audit-demo-vouchers.sql`
+26. `supabase/readonly/test-data-inventory.sql`
+27. `supabase/pilot-isolate-test-data.sql`
+28. `supabase/demo-seed.sql`
 
 Steps 1–12 match the README install order. Step 20 closes anonymous reads of events and gifts, after the host-identity columns. The local database always has the server that reads events, so CI applies that file in the same run as the first install file. Re-running the first file by itself would open anonymous reads again; the script only applies it as part of this list. Step 20 is local and CI only. The 24 Nov 2026 Production read already has no policies on events and event gifts, so that file is not a Production migration. The Production list is docs/system/production-sql-list.md.
 
@@ -82,6 +83,7 @@ Step 27 is local test data. It is not part of deploy. It runs only in the `full`
 | `supabase/pilot-demo-voucher-guard-rollback.sql` | Rollback for `pilot-demo-voucher-guard.sql`. Never an install step. |
 | `supabase/settlements-rollback.sql` | Rollback for `settlements.sql`. Never an install step. |
 | `supabase/settlement-exclude-demo-rollback.sql` | Rollback for `settlement-exclude-demo.sql`. Never an install step. |
+| `supabase/security-hardening-functions-rollback.sql` | Rollback for `security-hardening-functions.sql`. Never an install step. |
 
 Commented SQL in `docs/upload-rate-limit-proposal.md` is not a database file and is not applied.
 

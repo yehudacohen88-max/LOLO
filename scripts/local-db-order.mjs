@@ -39,6 +39,7 @@ const sharedAfterVouchers = [
 // block stays inside a block comment and ends in ROLLBACK.
 const sharedReads = [
   "supabase/audit-events.sql",
+  "supabase/security-hardening-functions.sql",
   "scripts/audit-demo-vouchers.sql",
   "supabase/readonly/test-data-inventory.sql",
   "supabase/pilot-isolate-test-data.sql",
@@ -84,4 +85,6 @@ export const skippedSql = {
     "rollback only: undoes settlements.sql. Never an install step and not run by CI.",
   "supabase/settlement-exclude-demo-rollback.sql":
     "rollback only: undoes settlement-exclude-demo.sql. Never an install step and not run by CI.",
+  "supabase/security-hardening-functions-rollback.sql":
+    "rollback only: undoes security-hardening-functions.sql. Never an install step and not run by CI.",
 };
