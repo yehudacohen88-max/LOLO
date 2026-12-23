@@ -2,12 +2,14 @@ import { NextResponse } from "next/server";
 import { getAdminSession } from "@/lib/admin/session";
 import { parseActiveFlag, parseAdminStoreInput } from "@/lib/admin/store-input";
 import { setAdminStoreActive, updateAdminStore } from "@/lib/admin/stores";
+import { requireCriticalAuditWriteAhead } from "@/lib/audit/critical";
 import {
   AUDIT_ACTIONS,
   auditActor,
   auditSubject,
   recordSensitiveAudit,
 } from "@/lib/audit/sensitive";
+import { logAccessDenied } from "@/lib/monitoring/access-log";
 
 export const dynamic = "force-dynamic";
 
@@ -24,6 +26,7 @@ function isUuid(value: string) {
 export async function PATCH(request: Request, context: RouteContext) {
   const session = await getAdminSession();
   if (!session) {
+    logAccessDenied({ scope: "admin", route: "/api/admin/stores/[storeId]", status: 401 });
     return NextResponse.json({ error: "אין הרשאה." }, { status: 401 });
   }
 
@@ -37,6 +40,19 @@ export async function PATCH(request: Request, context: RouteContext) {
     const keys = Object.keys(body);
     if (keys.length === 1 && keys[0] === "active") {
       const active = parseActiveFlag(body);
+      const writeAhead = await requireCriticalAuditWriteAhead({
+        actor: auditActor("admin"),
+        action: AUDIT_ACTIONS.storeActiveToggle,
+        subject: auditSubject("store", storeId),
+        metadata: {
+          storeId,
+          active,
+        },
+      });
+      if (!writeAhead.ok) {
+        return writeAhead.response;
+      }
+
       await setAdminStoreActive(storeId, active);
       await recordSensitiveAudit({
         actor: auditActor("admin"),
@@ -50,7 +66,23 @@ export async function PATCH(request: Request, context: RouteContext) {
       return NextResponse.json({ ok: true });
     }
 
-    const store = await updateAdminStore(storeId, parseAdminStoreInput(body));
+    const parsed = parseAdminStoreInput(body);
+    const writeAhead = await requireCriticalAuditWriteAhead({
+      actor: auditActor("admin"),
+      action: AUDIT_ACTIONS.storeUpdate,
+      subject: auditSubject("store", storeId),
+      metadata: {
+        storeId,
+        active: parsed.active,
+        commissionPercent: parsed.commissionPercent,
+        paymentTermsDays: parsed.paymentTermsDays,
+      },
+    });
+    if (!writeAhead.ok) {
+      return writeAhead.response;
+    }
+
+    const store = await updateAdminStore(storeId, parsed);
     await recordSensitiveAudit({
       actor: auditActor("admin"),
       action: AUDIT_ACTIONS.storeUpdate,

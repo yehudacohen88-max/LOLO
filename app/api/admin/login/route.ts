@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import { logAccessDenied } from "@/lib/monitoring/access-log";
 import { NextResponse } from "next/server";
 import { adminPasswordMatches } from "@/lib/admin/password";
 import {
@@ -29,6 +30,7 @@ const GENERIC_ERROR = "קוד הניהול שגוי.";
 
 function limitedResponse(ip: string) {
   const retryAfter = loginRetryAfterSeconds("admin", ip);
+  logAccessDenied({ scope: "admin", route: "/api/admin/login", status: 429 });
   return NextResponse.json(
     { error: LOGIN_LIMIT_MESSAGE },
     {
@@ -55,6 +57,7 @@ export async function POST(request: Request) {
         subject: auditSubject("auth", "admin"),
         metadata: { outcome: "invalid_credentials" },
       });
+      logAccessDenied({ scope: "admin", route: "/api/admin/login", status: 401 });
       return NextResponse.json({ error: GENERIC_ERROR }, { status: 401 });
     }
 
@@ -86,6 +89,7 @@ export async function POST(request: Request) {
       subject: auditSubject("auth", "admin"),
       metadata: { outcome: "error" },
     });
-    return NextResponse.json({ error: GENERIC_ERROR }, { status: 401 });
+    logAccessDenied({ scope: "admin", route: "/api/admin/login", status: 401 });
+      return NextResponse.json({ error: GENERIC_ERROR }, { status: 401 });
   }
 }

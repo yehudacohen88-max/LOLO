@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { probeSupabaseRest } from "@/lib/health/database-probe";
+import { probeAuditEventsRest, probeSupabaseRest } from "@/lib/health/database-probe";
 import {
   databaseAccess,
   healthHttpStatus,
@@ -29,6 +29,15 @@ export async function GET() {
       access === "ready"
         ? (signal) =>
             probeSupabaseRest({
+              supabaseUrl: env.supabaseUrl ?? "",
+              serviceRoleKey: env.serviceRoleKey ?? "",
+              signal,
+            })
+        : undefined,
+    auditProbe:
+      access === "ready"
+        ? (signal) =>
+            probeAuditEventsRest({
               supabaseUrl: env.supabaseUrl ?? "",
               serviceRoleKey: env.serviceRoleKey ?? "",
               signal,

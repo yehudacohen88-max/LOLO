@@ -14,6 +14,7 @@ export default async function AdminAuditPage() {
     redirect("/admin");
   }
 
+  const checkedAt = new Date().toISOString();
   let loadError = "";
   let page: Awaited<ReturnType<typeof listAuditEvents>> | null = null;
   try {
@@ -22,12 +23,26 @@ export default async function AdminAuditPage() {
     loadError = error instanceof Error ? error.message : "טעינת היומן נכשלה.";
   }
 
+  const auditReachable = Boolean(page?.available && !loadError);
+
   return (
     <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-5 py-10 sm:px-8">
       <header>
         <h1 className="text-2xl font-bold sm:text-4xl">יומן פעולות</h1>
         <p className="mt-2 text-base text-muted">רשומות שנוספו ליומן. אי אפשר לערוך או למחוק אותן מכאן.</p>
       </header>
+      <section
+        aria-label="סטטוס יומן פעולות"
+        className="mt-5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-white px-4 py-3 text-xs text-muted"
+      >
+        <span className="font-semibold text-foreground">
+          סטטוס יומן הפעולות:{" "}
+          <span className={auditReachable ? "text-emerald-700" : "text-brand"}>
+            {auditReachable ? "זמין" : "לא זמין"}
+          </span>
+        </span>
+        <span>בדיקה אחרונה: {formatVoucherWhen(checkedAt)}</span>
+      </section>
       {loadError ? <p className="mt-6 text-sm text-brand">{loadError}</p> : null}
       {page && !page.available ? <p className="mt-6 text-sm text-brand">{page.message}</p> : null}
       {page?.available && page.rows.length === 0 ? (

@@ -4,6 +4,7 @@ import {
   BETA_SESSION_COOKIE,
   betaGateModeFromEnv,
   isUngatedPath,
+  isVercelRateLimitApiPath,
   readBetaSessionValue,
   safeNextPath,
 } from "@/lib/beta/gate";
@@ -61,7 +62,7 @@ export async function proxy(request: NextRequest) {
     }
   }
 
-  if (isUngatedPath(pathname)) {
+  if (isUngatedPath(pathname) || isVercelRateLimitApiPath(pathname)) {
     return NextResponse.next();
   }
 
