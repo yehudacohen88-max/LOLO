@@ -2,6 +2,12 @@ import { NextResponse } from "next/server";
 import { getAdminSession } from "@/lib/admin/session";
 import { parseActiveFlag, parseAdminStoreInput } from "@/lib/admin/store-input";
 import { setAdminStoreActive, updateAdminStore } from "@/lib/admin/stores";
+import {
+  AUDIT_ACTIONS,
+  auditActor,
+  auditSubject,
+  recordSensitiveAudit,
+} from "@/lib/audit/sensitive";
 
 export const dynamic = "force-dynamic";
 
@@ -30,11 +36,32 @@ export async function PATCH(request: Request, context: RouteContext) {
     const body = (await request.json()) as Record<string, unknown>;
     const keys = Object.keys(body);
     if (keys.length === 1 && keys[0] === "active") {
-      await setAdminStoreActive(storeId, parseActiveFlag(body));
+      const active = parseActiveFlag(body);
+      await setAdminStoreActive(storeId, active);
+      await recordSensitiveAudit({
+        actor: auditActor("admin"),
+        action: AUDIT_ACTIONS.storeActiveToggle,
+        subject: auditSubject("store", storeId),
+        metadata: {
+          storeId,
+          active,
+        },
+      });
       return NextResponse.json({ ok: true });
     }
 
     const store = await updateAdminStore(storeId, parseAdminStoreInput(body));
+    await recordSensitiveAudit({
+      actor: auditActor("admin"),
+      action: AUDIT_ACTIONS.storeUpdate,
+      subject: auditSubject("store", store.id),
+      metadata: {
+        storeId: store.id,
+        active: store.active,
+        commissionPercent: store.commissionPercent,
+        paymentTermsDays: store.paymentTermsDays,
+      },
+    });
     return NextResponse.json({ id: store.id });
   } catch (error) {
     const message =

@@ -2,6 +2,12 @@ import { NextResponse } from "next/server";
 import { getAdminSession } from "@/lib/admin/session";
 import { parseAdminStoreInput } from "@/lib/admin/store-input";
 import { createAdminStore } from "@/lib/admin/stores";
+import {
+  AUDIT_ACTIONS,
+  auditActor,
+  auditSubject,
+  recordSensitiveAudit,
+} from "@/lib/audit/sensitive";
 
 export const dynamic = "force-dynamic";
 
@@ -13,6 +19,15 @@ export async function POST(request: Request) {
 
   try {
     const store = await createAdminStore(parseAdminStoreInput(await request.json()));
+    await recordSensitiveAudit({
+      actor: auditActor("admin"),
+      action: AUDIT_ACTIONS.storeCreate,
+      subject: auditSubject("store", store.id),
+      metadata: {
+        storeId: store.id,
+        active: store.active,
+      },
+    });
     return NextResponse.json({ id: store.id });
   } catch (error) {
     const message =

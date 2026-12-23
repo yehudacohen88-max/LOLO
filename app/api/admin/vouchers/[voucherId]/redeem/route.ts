@@ -1,7 +1,17 @@
 import { NextResponse } from "next/server";
 import { getAdminSession } from "@/lib/admin/session";
+import {
+  AUDIT_ACTIONS,
+  auditActor,
+  auditSubject,
+  recordSensitiveAudit,
+} from "@/lib/audit/sensitive";
 import { jsonFromError } from "@/lib/vouchers/http";
-import { isUuid, parseOptionalAmount, parseOptionalReference } from "@/lib/vouchers/input";
+import {
+  isUuid,
+  parseOptionalAmount,
+  parseOptionalReference,
+} from "@/lib/vouchers/input";
 import { VoucherActionError } from "@/lib/vouchers/messages";
 import { getAdminVoucherDetail, redeemVoucher } from "@/lib/vouchers/repository";
 
@@ -35,6 +45,20 @@ export async function POST(request: Request, context: RouteContext) {
       amount: parseOptionalAmount(body.amount),
       reference: parseOptionalReference(body.reference),
       voucherId,
+    });
+    await recordSensitiveAudit({
+      actor: auditActor("admin"),
+      action: AUDIT_ACTIONS.voucherRedeem,
+      subject: auditSubject("voucher", result.voucherId),
+      metadata: {
+        voucherId: result.voucherId,
+        redemptionId: result.redemptionId,
+        storeId: voucher.storeId,
+        channel: "admin",
+        amount: result.amount,
+        remainingAmount: result.remainingAmount,
+        status: result.status,
+      },
     });
     return NextResponse.json(result);
   } catch (error) {

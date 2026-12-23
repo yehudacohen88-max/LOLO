@@ -2,6 +2,12 @@ import { NextResponse } from "next/server";
 import { getAdminSession } from "@/lib/admin/session";
 import { getGuestFeeSettings, saveGuestFeeSettings } from "@/lib/admin/guest-fee";
 import { parseGuestFeeSettings } from "@/lib/admin/guest-fee-input";
+import {
+  AUDIT_ACTIONS,
+  auditActor,
+  auditSubject,
+  recordSensitiveAudit,
+} from "@/lib/audit/sensitive";
 import { caughtErrorBody } from "@/lib/security/required-secret";
 
 export const dynamic = "force-dynamic";
@@ -34,6 +40,16 @@ export async function PUT(request: Request) {
   try {
     const settings = parseGuestFeeSettings(await request.json());
     await saveGuestFeeSettings(settings);
+    await recordSensitiveAudit({
+      actor: auditActor("admin"),
+      action: AUDIT_ACTIONS.settingsGuestFeeUpdate,
+      subject: auditSubject("settings", "platform"),
+      metadata: {
+        guestFeeEnabled: settings.enabled,
+        guestFeePercent: settings.percent,
+        guestFeeFixed: settings.fixedAmount,
+      },
+    });
     return NextResponse.json({
       guestFeeEnabled: settings.enabled,
       guestFeePercent: settings.percent,

@@ -1,4 +1,10 @@
 import { NextResponse } from "next/server";
+import {
+  AUDIT_ACTIONS,
+  auditActor,
+  auditSubject,
+  recordSensitiveAudit,
+} from "@/lib/audit/sensitive";
 import { toPublicOrder } from "@/lib/events/public-guest";
 import { GUEST_BODY_BYTES, isUuid } from "@/lib/orders/guest-input";
 import { paymentFailureResponse } from "@/lib/payments/http";
@@ -52,6 +58,16 @@ export async function POST(request: Request) {
       paymentIdempotencyKey(orderId, "cancel"),
     );
     const order = await presentOrder(await cancelDemoOrder(orderId, accessToken, idempotencyKey));
+    await recordSensitiveAudit({
+      actor: auditActor("guest"),
+      action: AUDIT_ACTIONS.orderCancel,
+      subject: auditSubject("order", order.id),
+      metadata: {
+        orderId: order.id,
+        eventId: order.eventId,
+        status: order.paymentStatus,
+      },
+    });
     return NextResponse.json(toPublicOrder(order));
   } catch (error) {
     const failure = paymentFailureResponse(error, "לא ניתן לבטל את ההזמנה.");

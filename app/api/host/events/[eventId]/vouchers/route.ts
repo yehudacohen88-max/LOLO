@@ -1,5 +1,11 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
+import {
+  AUDIT_ACTIONS,
+  auditActor,
+  auditSubject,
+  recordSensitiveAudit,
+} from "@/lib/audit/sensitive";
 import { readStoredSessionVersion } from "@/lib/host/access-version";
 import {
   HOST_SESSION_COOKIE,
@@ -67,6 +73,19 @@ export async function POST(request: Request, context: RouteContext) {
       expectedAmount: input.expectedAmount,
       idempotencyKey: input.idempotencyKey,
       terms: store.terms,
+    });
+    await recordSensitiveAudit({
+      actor: auditActor("host", eventId),
+      action: AUDIT_ACTIONS.voucherIssue,
+      subject: auditSubject("voucher", issued.id),
+      metadata: {
+        voucherId: issued.id,
+        eventId,
+        giftId: input.giftId,
+        storeId: store.id,
+        amount: issued.amount,
+        idempotent: issued.idempotent,
+      },
     });
     return NextResponse.json(issued);
   } catch (error) {

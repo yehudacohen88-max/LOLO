@@ -1,5 +1,11 @@
 import { NextResponse } from "next/server";
 import { getAdminSession } from "@/lib/admin/session";
+import {
+  AUDIT_ACTIONS,
+  auditActor,
+  auditSubject,
+  recordSensitiveAudit,
+} from "@/lib/audit/sensitive";
 import { parseSettlementPolicyInput } from "@/lib/settlements/policy-input";
 import { jsonFromSettlementError, settlementPilotUnavailable } from "@/lib/settlements/http";
 import { readSettlementPolicy, saveSettlementPolicy } from "@/lib/settlements/reports";
@@ -46,6 +52,12 @@ export async function PUT(request: Request) {
   try {
     const policy = parseSettlementPolicyInput(await request.json());
     await saveSettlementPolicy(policy);
+    await recordSensitiveAudit({
+      actor: auditActor("admin"),
+      action: AUDIT_ACTIONS.settingsSettlementUpdate,
+      subject: auditSubject("settings", "settlement"),
+      metadata: payload(policy),
+    });
     return NextResponse.json(payload(policy));
   } catch (error) {
     return jsonFromSettlementError(error, "שמירת הגדרות ההתחשבנות נכשלה.");

@@ -1,5 +1,11 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
+import {
+  AUDIT_ACTIONS,
+  auditActor,
+  auditSubject,
+  recordSensitiveAudit,
+} from "@/lib/audit/sensitive";
 import { hostAccessCodeMatches } from "@/lib/host/access-code";
 import { isMissingColumn } from "@/lib/host/schema-error";
 import { slugFromHostIdentifier } from "@/lib/host/identifier";
@@ -51,6 +57,12 @@ export async function POST(request: Request) {
 
     if (!slug || !accessCode.trim()) {
       recordLoginFailure("host", ip);
+      await recordSensitiveAudit({
+        actor: auditActor("anonymous"),
+        action: AUDIT_ACTIONS.authHostLoginFailed,
+        subject: auditSubject("auth", "host"),
+        metadata: { outcome: "invalid_credentials" },
+      });
       return NextResponse.json({ error: GENERIC_ERROR }, { status: 401 });
     }
 
@@ -95,6 +107,12 @@ export async function POST(request: Request) {
 
     if (!event || !hash || !matches) {
       recordLoginFailure("host", ip);
+      await recordSensitiveAudit({
+        actor: auditActor("anonymous"),
+        action: AUDIT_ACTIONS.authHostLoginFailed,
+        subject: event ? auditSubject("event", event.id) : auditSubject("auth", "host"),
+        metadata: { outcome: "invalid_credentials" },
+      });
       return NextResponse.json({ error: GENERIC_ERROR }, { status: 401 });
     }
 
@@ -105,6 +123,12 @@ export async function POST(request: Request) {
     const jar = await cookies();
     jar.set(HOST_SESSION_COOKIE, token, hostSessionCookieOptions());
     clearLoginFailures("host", ip);
+    await recordSensitiveAudit({
+      actor: auditActor("host", event.id),
+      action: AUDIT_ACTIONS.authHostLogin,
+      subject: auditSubject("event", event.id),
+      metadata: { eventId: event.id, outcome: "success" },
+    });
 
     return NextResponse.json({ eventId: event.id });
   } catch (error) {
