@@ -106,6 +106,25 @@ export function isUngatedPath(pathname: string) {
   );
 }
 
+const VERCEL_RATE_LIMIT_PREFIX = "/.well-known/vercel/rate-limit-api/";
+const VERCEL_RATE_LIMIT_ID = /^[a-zA-Z0-9._%-]{1,128}$/;
+
+/** Platform-internal path used by @vercel/firewall checkRateLimit(); zero app data exposed. */
+export function isVercelRateLimitApiPath(pathname: string) {
+  if (!pathname.startsWith(VERCEL_RATE_LIMIT_PREFIX)) {
+    return false;
+  }
+  const rest = pathname.slice(VERCEL_RATE_LIMIT_PREFIX.length);
+  if (!rest || rest.includes("/") || rest.includes("..")) {
+    return false;
+  }
+  if (/%2f|%5c/i.test(rest)) {
+    return false;
+  }
+  return VERCEL_RATE_LIMIT_ID.test(rest);
+}
+
+
 export function safeNextPath(value: string | null | undefined) {
   if (!value) {
     return "/";

@@ -1,4 +1,5 @@
 import "server-only";
+import { emitAuditWriteFailed, type MonitorSeverity } from "@/lib/audit/monitor-log";
 import {
   recordAuditEvent,
   type AuditWriteResult,
@@ -33,6 +34,38 @@ export const AUDIT_ACTIONS = {
 
 export type SensitiveAuditAction =
   (typeof AUDIT_ACTIONS)[keyof typeof AUDIT_ACTIONS];
+
+export type AuditCriticality = "critical" | "standard";
+
+export const AUDIT_CRITICALITY: Record<SensitiveAuditAction, AuditCriticality> = {
+  [AUDIT_ACTIONS.settingsGuestFeeUpdate]: "critical",
+  [AUDIT_ACTIONS.settingsSettlementUpdate]: "critical",
+  [AUDIT_ACTIONS.storeCreate]: "critical",
+  [AUDIT_ACTIONS.storeUpdate]: "critical",
+  [AUDIT_ACTIONS.storeActiveToggle]: "critical",
+  [AUDIT_ACTIONS.storeRedemptionCodeRotate]: "critical",
+  [AUDIT_ACTIONS.settlementCreate]: "critical",
+  [AUDIT_ACTIONS.settlementPay]: "critical",
+  [AUDIT_ACTIONS.settlementCancel]: "critical",
+  [AUDIT_ACTIONS.voucherCancel]: "critical",
+  [AUDIT_ACTIONS.orderCancel]: "critical",
+  [AUDIT_ACTIONS.orderRefund]: "critical",
+  [AUDIT_ACTIONS.voucherRedeem]: "critical",
+  [AUDIT_ACTIONS.voucherIssue]: "critical",
+  [AUDIT_ACTIONS.authAdminLogin]: "standard",
+  [AUDIT_ACTIONS.authAdminLoginFailed]: "standard",
+  [AUDIT_ACTIONS.authAdminLogout]: "standard",
+  [AUDIT_ACTIONS.authStoreLogin]: "standard",
+  [AUDIT_ACTIONS.authStoreLoginFailed]: "standard",
+  [AUDIT_ACTIONS.authHostLogin]: "standard",
+  [AUDIT_ACTIONS.authHostLoginFailed]: "standard",
+  [AUDIT_ACTIONS.notificationRetry]: "standard",
+  [AUDIT_ACTIONS.documentRetry]: "standard",
+};
+
+export function auditSeverityForAction(action: SensitiveAuditAction): MonitorSeverity {
+  return AUDIT_CRITICALITY[action] === "critical" ? "critical" : "warning";
+}
 
 function normalizeToken(value: string, maxLength: number) {
   return value
@@ -75,9 +108,17 @@ export async function recordSensitiveAudit(
   },
   options?: { writer?: AuditWriter },
 ): Promise<AuditWriteResult> {
+  const severity = auditSeverityForAction(input.action);
   try {
-    return await recordAuditEvent(input, options);
+    return await recordAuditEvent(input, { ...options, severity });
   } catch {
+    emitAuditWriteFailed({
+      severity,
+      action: input.action,
+      actor: input.actor,
+      subject: input.subject,
+      reason: "exception",
+    });
     return { recorded: false, reason: "unavailable" };
   }
 }

@@ -1,5 +1,7 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
+import { requireCriticalAuditWriteAhead } from "@/lib/audit/critical";
+import { logAccessDenied } from "@/lib/monitoring/access-log";
 import {
   AUDIT_ACTIONS,
   auditActor,
@@ -33,13 +35,15 @@ export async function GET(_request: Request, context: RouteContext) {
   const jar = await cookies();
   const session = readHostSessionToken(jar.get(HOST_SESSION_COOKIE)?.value);
   if (!session || session.eventId !== eventId) {
+    logAccessDenied({ scope: "host", route: "/api/host/events/[eventId]/vouchers", status: 401 });
     return NextResponse.json({ error: "אין הרשאה." }, { status: 401 });
   }
 
   try {
     const stored = await readStoredSessionVersion(eventId);
     if (!hostSessionVersionMatches(session, stored)) {
-      return NextResponse.json({ error: "אין הרשאה." }, { status: 401 });
+      logAccessDenied({ scope: "host", route: "/api/host/events/[eventId]/vouchers", status: 401 });
+    return NextResponse.json({ error: "אין הרשאה." }, { status: 401 });
     }
     const vouchers = await listEventVoucherBalances(eventId);
     return NextResponse.json({ vouchers });
@@ -53,18 +57,33 @@ export async function POST(request: Request, context: RouteContext) {
   const jar = await cookies();
   const session = readHostSessionToken(jar.get(HOST_SESSION_COOKIE)?.value);
   if (!session || session.eventId !== eventId) {
+    logAccessDenied({ scope: "host", route: "/api/host/events/[eventId]/vouchers", status: 401 });
     return NextResponse.json({ error: "אין הרשאה." }, { status: 401 });
   }
 
   try {
     const stored = await readStoredSessionVersion(eventId);
     if (!hostSessionVersionMatches(session, stored)) {
-      return NextResponse.json({ error: "אין הרשאה." }, { status: 401 });
+      logAccessDenied({ scope: "host", route: "/api/host/events/[eventId]/vouchers", status: 401 });
+    return NextResponse.json({ error: "אין הרשאה." }, { status: 401 });
     }
     const input = parseIssueVoucherInput(await request.json());
     const store = await resolveIssueStore(eventId, input.giftId, input.storeId);
     if (confirmedTermsDiffer(input, store.terms)) {
       throw new VoucherActionError(voucherErrorMessage("voucher_terms_changed"), 409);
+    }
+    const writeAhead = await requireCriticalAuditWriteAhead({
+      actor: auditActor("host", eventId),
+      action: AUDIT_ACTIONS.voucherIssue,
+      subject: auditSubject("event", eventId),
+      metadata: {
+        eventId,
+        giftId: input.giftId,
+        storeId: store.id,
+      },
+    });
+    if (!writeAhead.ok) {
+      return writeAhead.response;
     }
     const issued = await issueGiftVoucher({
       eventId,

@@ -227,7 +227,7 @@ describe("health check", () => {
     }
     assert.equal(report.components.database.status, "error");
     assert.deepEqual(Object.keys(report).sort(), ["components", "status"]);
-    assert.deepEqual(Object.keys(report.components).sort(), ["app", "database"]);
+    assert.deepEqual(Object.keys(report.components).sort(), ["app", "audit", "database"]);
     assert.deepEqual(Object.keys(report.components.app), ["status"]);
     assert.deepEqual(Object.keys(report.components.database).sort(), [
       "latencyMs",
