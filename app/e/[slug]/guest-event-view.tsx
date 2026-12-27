@@ -110,6 +110,7 @@ function giftsFromEvent(stored: StoredEvent): DisplayGift[] {
       price: gift.targetAmount,
       imageUrl: gift.imageUrl,
       storeName: gift.storeName,
+      contributionsClosed: gift.contributionsClosed,
     }));
 }
 
