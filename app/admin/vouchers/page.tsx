@@ -8,6 +8,7 @@ import { formatVoucherWhen, voucherStatusLabel } from "@/lib/vouchers/labels";
 import { VOUCHER_STATUSES } from "@/lib/vouchers/status";
 import { isUuid } from "@/lib/vouchers/input";
 import { listAdminVouchers } from "@/lib/vouchers/repository";
+import AdminLatePaymentsPanel from "./late-payments-panel";
 
 export const metadata: Metadata = {
   title: "שוברים | LOLO",
@@ -89,6 +90,7 @@ export default async function AdminVouchersPage({ searchParams }: PageProps) {
         </button>
       </form>
 
+      <AdminLatePaymentsPanel />
       {loadError ? <p className="mt-6 text-sm text-brand">{loadError}</p> : null}
       {!loadError && vouchers.length === 0 ? (
         <p className="mt-8 text-base text-muted">אין שוברים להצגה.</p>
