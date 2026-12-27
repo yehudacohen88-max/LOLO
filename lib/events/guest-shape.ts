@@ -51,6 +51,7 @@ export type GuestGiftRow = {
   priority?: number | null;
   active?: boolean | null;
   store_name?: string | null;
+  contributions_closed_at?: string | null;
 };
 
 function text(value: string | null | undefined) {
@@ -72,6 +73,7 @@ function toGift(row: GuestGiftRow): EventGift {
     active: row.active !== false,
     storeId: null,
     storeName: text(row.store_name).trim(),
+    ...(row.contributions_closed_at ? { contributionsClosed: true } : {}),
   };
 }
 

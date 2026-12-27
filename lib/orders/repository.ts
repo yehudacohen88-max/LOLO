@@ -25,6 +25,16 @@ import type { StoredEvent } from "@/lib/events/types";
 import { decideStoredOrderWrite } from "./repeat";
 import type { PaymentStatus, StoredOrder, UpsertOrderInput } from "./types";
 
+export class ContributionsClosedError extends Error {
+  code = "CONTRIBUTIONS_CLOSED";
+  status = 409;
+
+  constructor(message = "ההשתתפויות למתנה זו נסגרו.") {
+    super(message);
+    this.name = "ContributionsClosedError";
+  }
+}
+
 type GiftRow = {
   id: string;
   event_id: string;
@@ -316,10 +326,33 @@ export async function upsertPendingOrder(
 
   const contribution = buildContribution(event, input.items, true);
   const items = contribution.items;
+  const supabase = getSupabaseServiceClient();
+
+  const requestedGiftIds = items.map((item) => item.gift_id);
+  const closedCheck = await supabase
+    .from("event_gifts")
+    .select("id, contributions_closed_at")
+    .eq("event_id", event.id)
+    .in("id", requestedGiftIds);
+  if (!closedCheck.error && closedCheck.data) {
+    const anyClosed = closedCheck.data.some((row) => Boolean(row.contributions_closed_at));
+    if (anyClosed) {
+      throw new ContributionsClosedError("ההשתתפויות למתנה זו נסגרו.");
+    }
+  }
+  const voucherCheck = await supabase
+    .from("vouchers")
+    .select("id")
+    .eq("event_id", event.id)
+    .in("gift_id", requestedGiftIds)
+    .neq("status", "CANCELLED")
+    .limit(1);
+  if (!voucherCheck.error && voucherCheck.data && voucherCheck.data.length > 0) {
+    throw new ContributionsClosedError("ההשתתפויות למתנה זו נסגרו.");
+  }
+
   const settings = await getGuestFeeSettings();
   const money = calculateGuestFee(contribution.totalAmount, settings);
-
-  const supabase = getSupabaseServiceClient();
   const greetingText = input.greetingText.trim();
 
   let orderId = input.orderId?.trim() || "";

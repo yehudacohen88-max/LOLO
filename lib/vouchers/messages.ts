@@ -1,10 +1,12 @@
 export class VoucherActionError extends Error {
   status: number;
+  code?: string;
 
-  constructor(message: string, status = 400) {
+  constructor(message: string, status = 400, code?: string) {
     super(message);
     this.name = "VoucherActionError";
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -15,7 +17,22 @@ export class VoucherSchemaMissingError extends Error {
   }
 }
 
-const MESSAGES: Record<string, { text: string; status: number }> = {
+const MESSAGES: Record<string, { text: string; status: number; apiCode?: string }> = {
+  voucher_already_issued: {
+    text: "כבר הונפק שובר למתנה זו. ניתן להנפיק שובר אחד בלבד לכל מתנה.",
+    status: 409,
+    apiCode: "VOUCHER_ALREADY_ISSUED",
+  },
+  voucher_contributions_open: {
+    text: "יש לסגור את ההשתתפויות למתנה לפני הנפקת השובר.",
+    status: 409,
+    apiCode: "CONTRIBUTIONS_OPEN",
+  },
+  voucher_pending_payments: {
+    text: "קיימים תשלומים שטרם הוכרעו. יש להמתין להשלמתם או ביטולם לפני הנפקת השובר.",
+    status: 409,
+    apiCode: "PENDING_PAYMENTS_IN_FLIGHT",
+  },
   voucher_none_available: {
     text: "אין סכום ששולם שעדיין לא הונפק בשובר.",
     status: 409,
@@ -80,6 +97,10 @@ export function voucherErrorMessage(code: string) {
 
 export function voucherErrorStatus(code: string) {
   return MESSAGES[code]?.status ?? 400;
+}
+
+export function voucherErrorApiCode(code: string) {
+  return MESSAGES[code]?.apiCode;
 }
 
 export const VOUCHER_SCHEMA_MESSAGE = "הנפקת השוברים עדיין לא הופעלה.";

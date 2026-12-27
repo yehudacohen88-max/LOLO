@@ -11,6 +11,7 @@ export type EventGift = {
   active: boolean;
   storeId: string | null;
   storeName: string;
+  contributionsClosed?: boolean;
 };
 
 export type StoredEvent = {

@@ -29,6 +29,8 @@ export type HostDashboardGift = {
   percentOfTarget: number | null;
   voucheredAmount: number;
   availableAmount: number;
+  contributionsClosedAt?: string | null;
+  pendingOrderCount?: number;
   /** Simulated balance that can become a non-redeemable demo voucher. */
   demoAvailableAmount?: number;
   realPaidAmount?: number;
@@ -136,6 +138,7 @@ type HostGiftRow = {
   priority: number;
   store_id?: string | null;
   store_name?: string | null;
+  contributions_closed_at?: string | null;
 };
 
 async function loadHostGiftRows(
@@ -143,6 +146,14 @@ async function loadHostGiftRows(
   eventId: string,
 ) {
   const attempts = [
+    () =>
+      supabase
+        .from("event_gifts")
+        .select(
+          "id, title, description, icon, image_url, target_amount, priority, store_name, store_id, contributions_closed_at",
+        )
+        .eq("event_id", eventId)
+        .order("priority", { ascending: true }),
     () =>
       supabase
         .from("event_gifts")
@@ -289,6 +300,12 @@ export async function getHostDashboardData(
         demoOnly: row.demoOnly ?? null,
       })),
     });
+    const pendingOrderIds = new Set(
+      itemRows
+        .filter((item) => String(item.gift_id) === giftId)
+        .map((item) => String(item.order_id))
+        .filter((orderId) => asStatus(orderById.get(orderId)?.payment_status ?? "") === "pending"),
+    );
     return {
       id: giftId,
       title: String(gift.title || ""),
@@ -302,6 +319,8 @@ export async function getHostDashboardData(
       realPaidAmount: split.realPaid,
       simulatedPaidAmount: split.simulatedPaid,
       pendingAmount: progress?.pendingAmount ?? 0,
+      pendingOrderCount: pendingOrderIds.size,
+      contributionsClosedAt: gift.contributions_closed_at ? String(gift.contributions_closed_at) : null,
       contributorCount: progress?.contributorCount ?? 0,
       percentOfTarget: progress?.percentOfTarget ?? null,
       voucheredAmount: voucherAmounts.voucheredAmount,
