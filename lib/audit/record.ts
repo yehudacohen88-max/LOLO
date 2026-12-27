@@ -2,12 +2,15 @@ import "server-only";
 import { getSupabaseServiceClient } from "@/lib/supabase/server";
 import { isServiceUnavailable } from "@/lib/security/required-secret";
 import { redactAuditMetadata } from "@/lib/audit/redact";
+import {
+  emitAuditWriteFailed,
+  type AuditFailureReason,
+  type MonitorSeverity,
+} from "@/lib/audit/monitor-log";
 
 const ACTOR = /^[a-z][a-z0-9._:-]{0,79}$/;
 const ACTION = /^[a-z][a-z0-9._-]{0,79}$/;
 const SUBJECT = /^[a-z0-9][a-z0-9:._/-]{0,159}$/;
-
-const logged = new Set<string>();
 
 export type AuditEventInput = {
   actor: string;
@@ -28,13 +31,25 @@ export type AuditWriter = {
   };
 };
 
-function note(reason: string, code?: string) {
-  const key = `${reason}:${code ?? ""}`;
-  if (logged.has(key)) {
-    return;
-  }
-  logged.add(key);
-  console.error("[LOLO] audit_events insert skipped", { reason, code: code ?? "" });
+export type RecordAuditOptions = {
+  writer?: AuditWriter;
+  severity?: MonitorSeverity;
+};
+
+function logFailure(
+  input: AuditEventInput,
+  severity: MonitorSeverity,
+  reason: AuditFailureReason,
+  errorCode?: string,
+) {
+  emitAuditWriteFailed({
+    severity,
+    action: input.action,
+    actor: input.actor,
+    subject: input.subject,
+    errorCode,
+    reason,
+  });
 }
 
 function isMissingAuditTable(error: AuditInsertError) {
@@ -61,12 +76,13 @@ function cleanSubject(subject: string | undefined) {
 
 export async function recordAuditEvent(
   input: AuditEventInput,
-  options?: { writer?: AuditWriter },
+  options?: RecordAuditOptions,
 ): Promise<AuditWriteResult> {
+  const severity = options?.severity ?? "warning";
   const actor = input.actor.trim();
   const action = input.action.trim();
   if (!ACTOR.test(actor) || !ACTION.test(action)) {
-    note("rejected");
+    logFailure(input, severity, "rejected");
     return { recorded: false, reason: "rejected" };
   }
 
@@ -83,10 +99,10 @@ export async function recordAuditEvent(
       writer = getSupabaseServiceClient();
     } catch (error) {
       if (isServiceUnavailable(error)) {
-        note("unconfigured");
+        logFailure(input, severity, "unconfigured");
         return { recorded: false, reason: "unconfigured" };
       }
-      note("unavailable");
+      logFailure(input, severity, "unavailable");
       return { recorded: false, reason: "unavailable" };
     }
   }
@@ -97,13 +113,13 @@ export async function recordAuditEvent(
       return { recorded: true };
     }
     if (isMissingAuditTable(error)) {
-      note("unavailable", error.code);
+      logFailure(input, severity, "unavailable", error.code);
       return { recorded: false, reason: "unavailable" };
     }
-    note("rejected", error.code);
+    logFailure(input, severity, "rejected", error.code);
     return { recorded: false, reason: "rejected" };
   } catch {
-    note("unavailable");
+    logFailure(input, severity, "unavailable");
     return { recorded: false, reason: "unavailable" };
   }
 }

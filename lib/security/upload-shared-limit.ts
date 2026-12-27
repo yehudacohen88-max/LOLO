@@ -1,6 +1,7 @@
 import "server-only";
 import { checkRateLimit } from "@vercel/firewall";
 import { SHARED_LIMIT_RETRY_AFTER_SECONDS, SHARED_LIMIT_TIMEOUT_MS } from "@/lib/security/guest-rate-decision";
+import { logSharedLimitDegraded } from "@/lib/security/shared-limit-log";
 
 /**
  * Firewall rule id. Not published in this repo. Until Yehuda creates
@@ -50,7 +51,7 @@ export async function decideUploadSharedLimit(
     return { ok: true };
   } catch (error) {
     const code = error instanceof Error ? error.name : "failed";
-    console.warn("[LOLO] upload shared limit", { id: UPLOAD_SHARED_RATE_LIMIT_ID, code });
+    logSharedLimitDegraded(UPLOAD_SHARED_RATE_LIMIT_ID, code);
     return { ok: true };
   }
 }

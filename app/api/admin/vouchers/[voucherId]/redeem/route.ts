@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
 import { getAdminSession } from "@/lib/admin/session";
+import { requireCriticalAuditWriteAhead } from "@/lib/audit/critical";
 import {
   AUDIT_ACTIONS,
   auditActor,
   auditSubject,
   recordSensitiveAudit,
 } from "@/lib/audit/sensitive";
+import { logAccessDenied } from "@/lib/monitoring/access-log";
 import { jsonFromError } from "@/lib/vouchers/http";
 import {
   isUuid,
@@ -24,6 +26,11 @@ type RouteContext = {
 export async function POST(request: Request, context: RouteContext) {
   const session = await getAdminSession();
   if (!session) {
+    logAccessDenied({
+      scope: "admin",
+      route: "/api/admin/vouchers/[voucherId]/redeem",
+      status: 401,
+    });
     return NextResponse.json({ error: "אין הרשאה." }, { status: 401 });
   }
 
@@ -34,16 +41,34 @@ export async function POST(request: Request, context: RouteContext) {
 
   try {
     const body = (await request.json()) as { amount?: unknown; reference?: unknown };
+    const amount = parseOptionalAmount(body.amount);
+    const reference = parseOptionalReference(body.reference);
     const voucher = await getAdminVoucherDetail(voucherId, "");
     if (!voucher) {
       throw new VoucherActionError("השובר לא נמצא.", 404);
     }
+
+    const writeAhead = await requireCriticalAuditWriteAhead({
+      actor: auditActor("admin"),
+      action: AUDIT_ACTIONS.voucherRedeem,
+      subject: auditSubject("voucher", voucherId),
+      metadata: {
+        voucherId,
+        storeId: voucher.storeId,
+        channel: "admin",
+        amount,
+      },
+    });
+    if (!writeAhead.ok) {
+      return writeAhead.response;
+    }
+
     const result = await redeemVoucher({
       storeId: voucher.storeId,
       channel: "admin",
       redeemedBy: "admin",
-      amount: parseOptionalAmount(body.amount),
-      reference: parseOptionalReference(body.reference),
+      amount,
+      reference,
       voucherId,
     });
     await recordSensitiveAudit({

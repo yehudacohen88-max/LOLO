@@ -4,6 +4,7 @@ import { getAdminSession } from "@/lib/admin/session";
 import { getSupabaseServiceClient } from "@/lib/supabase/server";
 import type { Db } from "@/lib/desk/db";
 import { DESK_FORBIDDEN, DeskError } from "@/lib/desk/messages";
+import { logAccessDenied } from "@/lib/monitoring/access-log";
 import {
   isServiceUnavailable,
   SERVICE_UNAVAILABLE_MESSAGE,
@@ -13,11 +14,16 @@ export function deskDb(db?: Db): Db {
   return db ?? (getSupabaseServiceClient() as unknown as Db);
 }
 
-export async function requireAdmin() {
-  return getAdminSession();
+export async function requireAdmin(route?: string) {
+  const session = await getAdminSession();
+  if (!session && route) {
+    logAccessDenied({ scope: "admin", route, status: 401 });
+  }
+  return session;
 }
 
-export function forbidden() {
+export function forbidden(route = "/api/admin/desk") {
+  logAccessDenied({ scope: "admin", route, status: 401 });
   return NextResponse.json({ error: DESK_FORBIDDEN }, { status: 401 });
 }
 

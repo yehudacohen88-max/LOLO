@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireCriticalAuditWriteAhead } from "@/lib/audit/critical";
 import {
   AUDIT_ACTIONS,
   auditActor,
@@ -57,6 +58,20 @@ export async function POST(request: Request) {
       body.idempotencyKey,
       paymentIdempotencyKey(orderId, "cancel"),
     );
+
+    const writeAhead = await requireCriticalAuditWriteAhead({
+      actor: auditActor("guest"),
+      action: AUDIT_ACTIONS.orderCancel,
+      subject: auditSubject("order", orderId),
+      metadata: {
+        orderId,
+        eventId: current.eventId,
+      },
+    });
+    if (!writeAhead.ok) {
+      return writeAhead.response;
+    }
+
     const order = await presentOrder(await cancelDemoOrder(orderId, accessToken, idempotencyKey));
     await recordSensitiveAudit({
       actor: auditActor("guest"),

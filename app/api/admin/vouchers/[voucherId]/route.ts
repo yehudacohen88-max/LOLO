@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { logAccessDenied } from "@/lib/monitoring/access-log";
 import { getAdminSession } from "@/lib/admin/session";
 import { jsonFromError } from "@/lib/vouchers/http";
 import { isUuid } from "@/lib/vouchers/input";
@@ -13,6 +14,7 @@ type RouteContext = {
 export async function GET(_request: Request, context: RouteContext) {
   const session = await getAdminSession();
   if (!session) {
+    logAccessDenied({ scope: "admin", route: "/api/admin/vouchers/[voucherId]", status: 401 });
     return NextResponse.json({ error: "אין הרשאה." }, { status: 401 });
   }
 

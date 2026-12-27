@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
+import { requireCriticalAuditWriteAhead } from "@/lib/audit/critical";
 import {
   AUDIT_ACTIONS,
   auditActor,
   auditSubject,
   recordSensitiveAudit,
 } from "@/lib/audit/sensitive";
+import { logAccessDenied } from "@/lib/monitoring/access-log";
 import {
   clientIpFromRequest,
   LOGIN_LIMIT_MESSAGE,
@@ -23,11 +25,13 @@ export const dynamic = "force-dynamic";
 export async function POST(request: Request) {
   const session = await getStoreSession();
   if (!session) {
+    logAccessDenied({ scope: "store", route: "/api/store/redeem", status: 401 });
     return NextResponse.json({ error: "אין הרשאה." }, { status: 401 });
   }
 
   const ip = clientIpFromRequest(request);
   if (!loginAttemptAllowed("voucherLookup", ip)) {
+    logAccessDenied({ scope: "store", route: "/api/store/redeem", status: 429 });
     const retryAfter = loginRetryAfterSeconds("voucherLookup", ip);
     return NextResponse.json(
       { error: LOGIN_LIMIT_MESSAGE },
@@ -40,6 +44,20 @@ export async function POST(request: Request) {
 
   try {
     const input = parseRedeemVoucherInput(await request.json());
+    const writeAhead = await requireCriticalAuditWriteAhead({
+      actor: auditActor("store", session.storeId),
+      action: AUDIT_ACTIONS.voucherRedeem,
+      subject: auditSubject("store", session.storeId),
+      metadata: {
+        storeId: session.storeId,
+        channel: "store",
+        amount: input.amount,
+      },
+    });
+    if (!writeAhead.ok) {
+      return writeAhead.response;
+    }
+
     const result = await redeemVoucher({
       storeId: session.storeId,
       channel: "store",

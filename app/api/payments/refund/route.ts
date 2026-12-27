@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAdminSession } from "@/lib/admin/session";
+import { requireCriticalAuditWriteAhead } from "@/lib/audit/critical";
 import {
   AUDIT_ACTIONS,
   auditActor,
@@ -61,6 +62,21 @@ export async function POST(request: Request) {
     if (!provider.isDemo) {
       return NextResponse.json({ error: REFUND_DEMO_ONLY }, { status: 400 });
     }
+
+    const writeAhead = await requireCriticalAuditWriteAhead({
+      actor: auditActor(admin ? "admin" : "guest"),
+      action: AUDIT_ACTIONS.orderRefund,
+      subject: auditSubject("order", orderId),
+      metadata: {
+        orderId,
+        amount,
+        hasReason: Boolean(reason),
+      },
+    });
+    if (!writeAhead.ok) {
+      return writeAhead.response;
+    }
+
     const record = await provider.refund({
       orderId,
       accessToken: accessToken || null,

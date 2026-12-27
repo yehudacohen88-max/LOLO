@@ -15,6 +15,8 @@ export type HealthComponentState =
   | "timeout"
   | "error";
 
+export type AuditHealthState = "ok" | "unavailable" | "not_configured";
+
 export type HealthReport = {
   status: "ok" | "unavailable";
   components: {
@@ -22,6 +24,9 @@ export type HealthReport = {
     database: {
       status: HealthComponentState;
       latencyMs?: number;
+    };
+    audit: {
+      status: AuditHealthState;
     };
   };
 };
@@ -106,6 +111,7 @@ export function withTimeout<T>(
 
 function report(
   database: HealthComponentState,
+  audit: AuditHealthState,
   latencyMs?: number,
 ): HealthReport {
   return {
@@ -114,6 +120,7 @@ function report(
       app: { status: "ok" },
       database:
         latencyMs === undefined ? { status: database } : { status: database, latencyMs },
+      audit: { status: audit },
     },
   };
 }
@@ -121,26 +128,48 @@ function report(
 export async function runHealthCheck(input: {
   access: DatabaseAccess;
   probe?: (signal: AbortSignal) => Promise<void>;
+  auditProbe?: (signal: AbortSignal) => Promise<void>;
   timeoutMs?: number;
 }): Promise<HealthReport> {
   if (input.access !== "ready") {
-    return report(input.access);
+    const auditState: AuditHealthState =
+      input.access === "not_configured" ? "not_configured" : "unavailable";
+    return report(input.access, auditState);
   }
   if (!input.probe) {
-    return report("error", 0);
+    return report("error", "unavailable", 0);
   }
 
+  const timeoutMs = input.timeoutMs ?? HEALTH_TIMEOUT_MS;
   const started = Date.now();
-  try {
-    await withTimeout(input.probe, input.timeoutMs ?? HEALTH_TIMEOUT_MS);
-    return report("ok", Math.max(0, Date.now() - started));
-  } catch (error) {
-    const latencyMs = Math.max(0, Date.now() - started);
-    if (error instanceof HealthTimeoutError) {
-      return report("timeout", latencyMs);
+
+  const dbWork = (async (): Promise<{ state: HealthComponentState; latencyMs: number }> => {
+    try {
+      await withTimeout(input.probe!, timeoutMs);
+      return { state: "ok", latencyMs: Math.max(0, Date.now() - started) };
+    } catch (error) {
+      const latencyMs = Math.max(0, Date.now() - started);
+      if (error instanceof HealthTimeoutError) {
+        return { state: "timeout", latencyMs };
+      }
+      return { state: "error", latencyMs };
     }
-    return report("error", latencyMs);
-  }
+  })();
+
+  const auditWork = (async (): Promise<AuditHealthState> => {
+    if (!input.auditProbe) {
+      return "unavailable";
+    }
+    try {
+      await withTimeout(input.auditProbe, timeoutMs);
+      return "ok";
+    } catch {
+      return "unavailable";
+    }
+  })();
+
+  const [dbResult, auditState] = await Promise.all([dbWork, auditWork]);
+  return report(dbResult.state, auditState, dbResult.latencyMs);
 }
 
 export function healthHttpStatus(result: HealthReport): 200 | 503 {

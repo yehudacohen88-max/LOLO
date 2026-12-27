@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { logAccessDenied } from "@/lib/monitoring/access-log";
 import type { Db } from "@/lib/desk/db";
 import { deskDb, deskError } from "@/lib/desk/http";
 import { readStoreSelfProfile, parseStoreSelfPatch, updateStoreSelfProfile } from "@/lib/desk/store-profile";
@@ -14,6 +15,7 @@ async function requireStore() {
 export async function handleStoreBusinessGet() {
   const session = await requireStore();
   if (!session) {
+    logAccessDenied({ scope: "store", route: "/api/store/business", status: 401 });
     return NextResponse.json({ error: DESK_FORBIDDEN }, { status: 401 });
   }
   try {
@@ -30,6 +32,7 @@ export async function handleStoreBusinessGet() {
 export async function handleStoreBusinessPatch(request: Request, db?: Db) {
   const session = await requireStore();
   if (!session) {
+    logAccessDenied({ scope: "store", route: "/api/store/business", status: 401 });
     return NextResponse.json({ error: DESK_FORBIDDEN }, { status: 401 });
   }
   try {

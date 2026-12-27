@@ -1,3 +1,4 @@
+import { emitAuditWriteFailed } from "@/lib/audit/monitor-log";
 import type { Db, DbError } from "@/lib/desk/db";
 import { isMissingRelation } from "@/lib/desk/db";
 import { AUDIT_UNAVAILABLE } from "@/lib/desk/messages";
@@ -41,8 +42,7 @@ export function scrubAuditMetadata(metadata: unknown) {
 
 /**
  * Writes one row to audit_events when that table exists.
- * This is not lib/audit/record.ts. When that helper is merged, call sites
- * can switch to it. A missing table returns unavailable and does not throw.
+ * Emits a structured monitor alert on every write failure.
  */
 export async function recordDeskAudit(
   input: DeskAuditInput,
@@ -52,6 +52,13 @@ export async function recordDeskAudit(
   const action = input.action.trim();
   const subject = (input.subject ?? "").trim();
   if (!ACTOR.test(actor) || !ACTION.test(action) || (subject && !SUBJECT.test(subject))) {
+    emitAuditWriteFailed({
+      severity: "critical",
+      action,
+      actor,
+      subject,
+      reason: "rejected",
+    });
     return { recorded: false, reason: "rejected" };
   }
 
@@ -66,10 +73,33 @@ export async function recordDeskAudit(
       return { recorded: true };
     }
     if (isMissingRelation(result.error, "audit_events")) {
+      emitAuditWriteFailed({
+        severity: "critical",
+        action,
+        actor,
+        subject,
+        errorCode: result.error.code,
+        reason: "unavailable",
+      });
       return { recorded: false, reason: "unavailable" };
     }
+    emitAuditWriteFailed({
+      severity: "critical",
+      action,
+      actor,
+      subject,
+      errorCode: result.error.code,
+      reason: "rejected",
+    });
     return { recorded: false, reason: "rejected" };
   } catch {
+    emitAuditWriteFailed({
+      severity: "critical",
+      action,
+      actor,
+      subject,
+      reason: "exception",
+    });
     return { recorded: false, reason: "unavailable" };
   }
 }

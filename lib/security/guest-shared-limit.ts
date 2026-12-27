@@ -8,6 +8,7 @@ import {
   type FirewallCheckResult,
   type SharedLimitScope,
 } from "@/lib/security/guest-rate-decision";
+import { logSharedLimitDegraded } from "@/lib/security/shared-limit-log";
 
 type HeaderLike = Headers | Record<string, string>;
 
@@ -38,10 +39,6 @@ function sharedLimitProblemCode(error: unknown) {
   return "failed";
 }
 
-function warnSharedLimit(id: string, code: string) {
-  console.warn("[LOLO] guest shared limit", { id, code });
-}
-
 async function firewallResult(
   id: string,
   key: string,
@@ -55,12 +52,15 @@ async function firewallResult(
       timeout: SHARED_LIMIT_TIMEOUT_MS,
     });
     if (result.rateLimited) {
-      warnSharedLimit(id, result.error === "blocked" ? "blocked" : "rate-limited");
+      console.warn("[LOLO] guest shared limit", {
+        id,
+        code: result.error === "blocked" ? "blocked" : "rate-limited",
+      });
     }
     return { rateLimited: result.rateLimited, error: result.error };
   } catch (error) {
     const code = sharedLimitProblemCode(error);
-    warnSharedLimit(id, code);
+    logSharedLimitDegraded(id, code);
     return { failed: true };
   }
 }

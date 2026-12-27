@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { logAccessDenied } from "@/lib/monitoring/access-log";
 import {
   jsonFromSettlementError,
   settlementCsvResponse,
@@ -18,6 +19,7 @@ export async function GET() {
 
   const session = await getStoreSession();
   if (!session) {
+    logAccessDenied({ scope: "store", route: "/api/store/settlements/report", status: 401 });
     return NextResponse.json({ error: "אין הרשאה." }, { status: 401 });
   }
 

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { logAccessDenied } from "@/lib/monitoring/access-log";
 import {
   clearLoginFailures,
   clientIpFromRequest,
@@ -16,6 +17,7 @@ export const dynamic = "force-dynamic";
 
 function limitedResponse(ip: string) {
   const retryAfter = loginRetryAfterSeconds("voucherLookup", ip);
+  logAccessDenied({ scope: "store", route: "/api/store/lookup", status: 429 });
   return NextResponse.json(
     { error: LOGIN_LIMIT_MESSAGE },
     {
@@ -28,6 +30,7 @@ function limitedResponse(ip: string) {
 export async function POST(request: Request) {
   const session = await getStoreSession();
   if (!session) {
+    logAccessDenied({ scope: "store", route: "/api/store/lookup", status: 401 });
     return NextResponse.json({ error: "אין הרשאה." }, { status: 401 });
   }
 

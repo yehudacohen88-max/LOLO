@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import { logAccessDenied } from "@/lib/monitoring/access-log";
 import { NextResponse } from "next/server";
 import {
   BETA_ATTEMPT_COOKIE,
@@ -53,6 +54,7 @@ export async function POST(request: Request) {
   );
 
   if (betaAttemptLocked(current)) {
+    logAccessDenied({ scope: "beta", route: "/api/beta/login", status: 429 });
     return loginRedirect(request, next, "locked");
   }
 
@@ -60,6 +62,11 @@ export async function POST(request: Request) {
   const matches = await betaPasswordMatches(supplied, password);
   if (!matches) {
     const nextAttempt = await nextBetaAttemptValue(secret, current, ip);
+    logAccessDenied({
+      scope: "beta",
+      route: "/api/beta/login",
+      status: betaAttemptLocked(nextAttempt.state) ? 429 : 401,
+    });
     const response = loginRedirect(
       request,
       next,

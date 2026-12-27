@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import { logAccessDenied } from "@/lib/monitoring/access-log";
 import { NextResponse } from "next/server";
 import {
   AUDIT_ACTIONS,
@@ -28,6 +29,7 @@ const GENERIC_ERROR = "שם הכניסה או קוד הכניסה שגויים."
 
 function limitedResponse(ip: string) {
   const retryAfter = loginRetryAfterSeconds("store", ip);
+  logAccessDenied({ scope: "store", route: "/api/store/login", status: 429 });
   return NextResponse.json(
     { error: LOGIN_LIMIT_MESSAGE },
     {
@@ -55,6 +57,7 @@ export async function POST(request: Request) {
         subject: slug ? auditSubject("store-slug", slug) : auditSubject("auth", "store"),
         metadata: { outcome: "invalid_credentials" },
       });
+      logAccessDenied({ scope: "store", route: "/api/store/login", status: 401 });
       return NextResponse.json({ error: GENERIC_ERROR }, { status: 401 });
     }
 
@@ -67,6 +70,7 @@ export async function POST(request: Request) {
         subject: auditSubject("store-slug", slug),
         metadata: { outcome: "invalid_credentials" },
       });
+      logAccessDenied({ scope: "store", route: "/api/store/login", status: 401 });
       return NextResponse.json({ error: GENERIC_ERROR }, { status: 401 });
     }
 

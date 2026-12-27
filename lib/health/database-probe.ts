@@ -1,6 +1,7 @@
 import { normalizeSupabaseUrl } from "@/lib/supabase/preview-guard";
 
 const PROBE_ERROR = "database probe failed";
+const AUDIT_PROBE_ERROR = "audit probe failed";
 
 /**
  * One bounded read of public.events.
@@ -15,18 +16,29 @@ export function databaseProbeUrl(supabaseUrl: string) {
   return endpoint;
 }
 
-export async function probeSupabaseRest(input: {
-  supabaseUrl: string;
+/**
+ * One bounded read-only probe of public.audit_events.
+ * Response body is discarded and never exposed.
+ */
+export function auditProbeUrl(supabaseUrl: string) {
+  const endpoint = new URL("/rest/v1/audit_events", normalizeSupabaseUrl(supabaseUrl));
+  endpoint.searchParams.set("select", "id");
+  endpoint.searchParams.set("limit", "1");
+  return endpoint;
+}
+
+async function runRestProbe(input: {
+  endpoint: URL;
   serviceRoleKey: string;
   signal: AbortSignal;
   fetchImpl?: typeof fetch;
+  errorMessage: string;
 }): Promise<void> {
-  const endpoint = databaseProbeUrl(input.supabaseUrl);
-  if (endpoint.href.includes(input.serviceRoleKey)) {
-    throw new Error(PROBE_ERROR);
+  if (input.endpoint.href.includes(input.serviceRoleKey)) {
+    throw new Error(input.errorMessage);
   }
 
-  const response = await (input.fetchImpl ?? fetch)(endpoint, {
+  const response = await (input.fetchImpl ?? fetch)(input.endpoint, {
     method: "GET",
     redirect: "manual",
     cache: "no-store",
@@ -40,6 +52,36 @@ export async function probeSupabaseRest(input: {
 
   await response.arrayBuffer().catch(() => undefined);
   if (response.status < 200 || response.status >= 300) {
-    throw new Error(PROBE_ERROR);
+    throw new Error(input.errorMessage);
   }
+}
+
+export async function probeSupabaseRest(input: {
+  supabaseUrl: string;
+  serviceRoleKey: string;
+  signal: AbortSignal;
+  fetchImpl?: typeof fetch;
+}): Promise<void> {
+  return runRestProbe({
+    endpoint: databaseProbeUrl(input.supabaseUrl),
+    serviceRoleKey: input.serviceRoleKey,
+    signal: input.signal,
+    fetchImpl: input.fetchImpl,
+    errorMessage: PROBE_ERROR,
+  });
+}
+
+export async function probeAuditEventsRest(input: {
+  supabaseUrl: string;
+  serviceRoleKey: string;
+  signal: AbortSignal;
+  fetchImpl?: typeof fetch;
+}): Promise<void> {
+  return runRestProbe({
+    endpoint: auditProbeUrl(input.supabaseUrl),
+    serviceRoleKey: input.serviceRoleKey,
+    signal: input.signal,
+    fetchImpl: input.fetchImpl,
+    errorMessage: AUDIT_PROBE_ERROR,
+  });
 }
