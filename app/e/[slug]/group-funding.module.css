@@ -1,0 +1,68 @@
+/* Group gift top-up ("השלמת ההפרש") and over-target clarity. */
+.topUpRow {
+  display: flex;
+  margin-top: 12px;
+}
+
+.topUp {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 12px;
+  border: 1.5px dashed rgba(23, 47, 43, 0.45);
+  border-radius: 16px;
+  background: #fff8e6;
+  color: #172f2b;
+  font-weight: 700;
+  font-size: 1rem;
+  cursor: pointer;
+}
+
+.topUpOn {
+  border-style: solid;
+  border-color: #172f2b;
+  background: #172f2b;
+  color: #f8f5ef;
+}
+
+.topUp:focus-visible {
+  outline: 3px solid #f2b632;
+  outline-offset: 2px;
+}
+
+.fundingBadge {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0 0;
+  font-weight: 700;
+  color: #172f2b;
+}
+
+.fundingBadgeMain {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #e6f4ec;
+}
+
+.fundingBadgeExtra {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #fff3c4;
+}
+
+.fundingFeedback {
+  margin: 8px 0 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+  line-height: 1.5;
+  color: #172f2b;
+}

@@ -34,6 +34,7 @@ import {
 import { continuityFromEvent, writeContinuity, type ContinuityFunding } from "./continuity";
 import { displayTitle } from "./display-title";
 import { giftProgressCopy } from "./progress-copy";
+import GroupFundingHint from "./group-funding-hint";
 import styles from "./flagship.module.css";
 import "./celebration.css";
 
@@ -414,15 +415,31 @@ export default function GuestEventView({
     upsertContribution(gift, amount);
   }
 
+  function fundedFor(gift: DisplayGift) {
+    if (!funding) {
+      return null;
+    }
+    const raised = funding[gift.id]?.raisedAmount;
+    return typeof raised === "number" && Number.isFinite(raised) ? raised : 0;
+  }
+
   function renderAmounts(gift: DisplayGift) {
     const contribution = contributionFor(gift.id);
     const customOpen = Boolean(openCustom[gift.id]) || !showSuggested;
     const customIsSelected =
       Boolean(contribution) && !suggestedAmounts.includes(contribution?.amount ?? -1);
     const errorId = `amount-error-${gift.id}`;
+    const fundedAmount = fundedFor(gift);
+    const targetAmount = gift.price > 0 ? gift.price : null;
 
     return (
       <div>
+        <GroupFundingHint
+          part="badge"
+          targetAmount={targetAmount}
+          fundedAmount={fundedAmount}
+          selectedAmount={contribution?.amount ?? null}
+        />
         {showSuggested ? (
           <div className={styles.amounts} data-cele="amounts">
             {suggestedAmounts.map((amount) => {
@@ -466,6 +483,14 @@ export default function GuestEventView({
             ) : null}
           </div>
         ) : null}
+
+        <GroupFundingHint
+          part="actions"
+          targetAmount={targetAmount}
+          fundedAmount={fundedAmount}
+          selectedAmount={contribution?.amount ?? null}
+          onTopUp={(amount) => selectSuggested(gift, amount)}
+        />
 
         {allowCustom && customOpen ? (
           <label className={styles.custom}>

@@ -16,6 +16,10 @@ import HostGuestList from "./host-guest-list";
 import HostIdentityLink from "./host-identity-link";
 import HostVoucherBalances from "./host-voucher-balances";
 import IssueVoucherPanel from "./issue-voucher-panel";
+import {
+  HostEventFundingSummary,
+  HostGiftFundingStatus,
+} from "./host-funding-status";
 
 function formatMoney(amount: number) {
   return `${amount.toLocaleString("he-IL")} ₪`;
@@ -266,6 +270,7 @@ export default function HostDashboard({
           {data.vouchersReady ? null : (
             <p className={styles.help}>הנפקת שוברים עדיין לא זמינה.</p>
           )}
+          <HostEventFundingSummary gifts={data.gifts} />
           {data.gifts.length === 0 ? (
             <div className={styles.empty}>
               <p>אין מתנות באירוע זה.</p>
@@ -303,6 +308,7 @@ export default function HostDashboard({
                     showPending
                     prominent
                   />
+                  <HostGiftFundingStatus gift={gift} />
                   {(gift.simulatedPaidAmount ?? 0) > 0 ? (
                     <p className={styles.help}>{DEMO_MONEY_LABEL}</p>
                   ) : null}
