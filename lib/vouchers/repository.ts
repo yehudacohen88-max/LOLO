@@ -456,6 +456,7 @@ export async function issueGiftVoucher(input: {
   const gate = evaluateSingleVoucherGate({
     hasActiveVoucher,
     contributionsClosedAt: giftState.contributionsClosedAt,
+    contributionsCloseAt: giftState.contributionsCloseAt,
     pendingOrderCount,
     paidAmount: funding.realPaid,
     simulatedPaidAmount: funding.simulatedPaid,
@@ -1206,27 +1207,42 @@ export function resetVoucherSchemaLogs() {
 async function loadGiftContributionsState(eventId: string, giftId: string): Promise<{
   exists: boolean;
   contributionsClosedAt: string | null;
+  contributionsCloseAt: string | null;
 }> {
   const supabase = getSupabaseServiceClient();
-  const { data, error } = await supabase
+  let res = await supabase
     .from("event_gifts")
-    .select("id, contributions_closed_at")
+    .select("id, contributions_closed_at, contributions_close_at")
     .eq("id", giftId)
     .eq("event_id", eventId)
     .maybeSingle();
 
-  if (error) {
-    if (missingColumn(error, "contributions_closed_at")) {
+  if (res.error && missingColumn(res.error, "contributions_close_at")) {
+    res = (await supabase
+      .from("event_gifts")
+      .select("id, contributions_closed_at")
+      .eq("id", giftId)
+      .eq("event_id", eventId)
+      .maybeSingle()) as typeof res;
+  }
+
+  if (res.error) {
+    if (missingColumn(res.error, "contributions_closed_at")) {
       throw new VoucherSchemaMissingError();
     }
-    throwVoucherDbError(error);
+    throwVoucherDbError(res.error);
   }
-  if (!data) {
+  if (!res.data) {
     throw new VoucherActionError(voucherErrorMessage("voucher_gift_not_found"), 404);
   }
+  const row = res.data as {
+    contributions_closed_at?: string | null;
+    contributions_close_at?: string | null;
+  };
   return {
     exists: true,
-    contributionsClosedAt: data.contributions_closed_at ? String(data.contributions_closed_at) : null,
+    contributionsClosedAt: row.contributions_closed_at ? String(row.contributions_closed_at) : null,
+    contributionsCloseAt: row.contributions_close_at ? String(row.contributions_close_at) : null,
   };
 }
 
@@ -1306,6 +1322,53 @@ export async function closeGiftContributions(input: {
     giftId: input.giftId,
     contributionsClosedAt: String(data.contributions_closed_at ?? now),
     alreadyClosed: false,
+    pendingOrderCount,
+  };
+}
+
+export async function scheduleGiftContributionsClose(input: {
+  eventId: string;
+  giftId: string;
+  closeAt: string | null;
+}): Promise<{
+  giftId: string;
+  contributionsCloseAt: string | null;
+  pendingOrderCount: number;
+}> {
+  if (!isUuid(input.eventId) || !isUuid(input.giftId)) {
+    throw new VoucherActionError(voucherErrorMessage("voucher_gift_not_found"), 404);
+  }
+  let normalizedCloseAt: string | null = null;
+  if (input.closeAt !== null && input.closeAt.trim() !== "") {
+    const parsedMs = Date.parse(input.closeAt);
+    if (!Number.isFinite(parsedMs)) {
+      throw new VoucherActionError("מועד הסגירה האוטומטית אינו תקין.", 400, "INVALID_CLOSE_AT");
+    }
+    normalizedCloseAt = new Date(parsedMs).toISOString();
+  }
+
+  await loadGiftContributionsState(input.eventId, input.giftId);
+  const pendingOrderCount = await countPendingOrdersForGift(input.eventId, input.giftId);
+
+  const supabase = getSupabaseServiceClient();
+  const { data, error } = await supabase
+    .from("event_gifts")
+    .update({ contributions_close_at: normalizedCloseAt })
+    .eq("id", input.giftId)
+    .eq("event_id", input.eventId)
+    .select("id, contributions_close_at")
+    .single();
+
+  if (error || !data) {
+    if (error && missingColumn(error, "contributions_close_at")) {
+      throw new VoucherSchemaMissingError();
+    }
+    throwVoucherDbError(error ?? { message: "schedule_contributions_close_failed" });
+  }
+
+  return {
+    giftId: input.giftId,
+    contributionsCloseAt: data.contributions_close_at ? String(data.contributions_close_at) : null,
     pendingOrderCount,
   };
 }

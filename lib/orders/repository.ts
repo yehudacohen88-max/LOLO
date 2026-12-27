@@ -23,6 +23,7 @@ import type { CheckoutAmounts } from "@/lib/payments/fee";
 import type { MarkPaidAttempt } from "@/lib/payments/state";
 import type { StoredEvent } from "@/lib/events/types";
 import { decideStoredOrderWrite } from "./repeat";
+import { isGiftContributionsClosed } from "@/lib/vouchers/single-voucher-rules";
 import type { PaymentStatus, StoredOrder, UpsertOrderInput } from "./types";
 
 export class ContributionsClosedError extends Error {
@@ -329,13 +330,28 @@ export async function upsertPendingOrder(
   const supabase = getSupabaseServiceClient();
 
   const requestedGiftIds = items.map((item) => item.gift_id);
-  const closedCheck = await supabase
+  let closedCheck = await supabase
     .from("event_gifts")
-    .select("id, contributions_closed_at")
+    .select("id, contributions_closed_at, contributions_close_at")
     .eq("event_id", event.id)
     .in("id", requestedGiftIds);
+  if (closedCheck.error && (closedCheck.error.code === "42703" || closedCheck.error.code === "PGRST204")) {
+    closedCheck = (await supabase
+      .from("event_gifts")
+      .select("id, contributions_closed_at")
+      .eq("event_id", event.id)
+      .in("id", requestedGiftIds)) as typeof closedCheck;
+  }
   if (!closedCheck.error && closedCheck.data) {
-    const anyClosed = closedCheck.data.some((row) => Boolean(row.contributions_closed_at));
+    const anyClosed = closedCheck.data.some((row) =>
+      isGiftContributionsClosed({
+        contributionsClosedAt: row.contributions_closed_at ? String(row.contributions_closed_at) : null,
+        contributionsCloseAt:
+          "contributions_close_at" in row && row.contributions_close_at
+            ? String(row.contributions_close_at)
+            : null,
+      }),
+    );
     if (anyClosed) {
       throw new ContributionsClosedError("ההשתתפויות למתנה זו נסגרו.");
     }

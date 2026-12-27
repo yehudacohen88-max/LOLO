@@ -55,10 +55,23 @@ export type SharedLimitDegradedEvent = {
   timestamp: string;
 };
 
+export type LatePaymentExceptionWriteFailedEvent = {
+  lolo: "monitor";
+  event: "late_payment_exception_write_failed";
+  severity: "critical";
+  orderId: string;
+  giftId: string;
+  voucherId: string;
+  errorCode: string;
+  reason: AuditFailureReason;
+  timestamp: string;
+};
+
 export type MonitorEvent =
   | AuditWriteFailedEvent
   | AccessDeniedEvent
-  | SharedLimitDegradedEvent;
+  | SharedLimitDegradedEvent
+  | LatePaymentExceptionWriteFailedEvent;
 
 function cleanActorRole(actor: string | undefined): string {
   const raw = (actor ?? "").trim();
@@ -228,6 +241,37 @@ export function emitSharedLimitDegraded(
     id: cleanId,
     code: cleanCode,
     suppressedCount: Math.max(0, Math.floor(input.suppressedCount)),
+    timestamp: input.timestamp ?? new Date().toISOString(),
+  };
+  emitMonitorEvent(event, options);
+  return event;
+}
+
+export function emitLatePaymentExceptionWriteFailed(
+  input: {
+    orderId: string;
+    giftId?: string;
+    voucherId?: string;
+    errorCode?: string;
+    reason: AuditFailureReason;
+    timestamp?: string;
+  },
+  options?: { fetchImpl?: typeof fetch },
+): LatePaymentExceptionWriteFailedEvent {
+  const safeId = (val: string | undefined) => {
+    const clean = (val ?? "").trim();
+    if (!clean || !SUBJECT.test(clean) || FORBIDDEN_SUBSTRINGS.test(clean)) return "";
+    return clean.slice(0, 64);
+  };
+  const event: LatePaymentExceptionWriteFailedEvent = {
+    lolo: "monitor",
+    event: "late_payment_exception_write_failed",
+    severity: "critical",
+    orderId: safeId(input.orderId),
+    giftId: safeId(input.giftId),
+    voucherId: safeId(input.voucherId),
+    errorCode: cleanErrorCode(input.errorCode),
+    reason: input.reason,
     timestamp: input.timestamp ?? new Date().toISOString(),
   };
   emitMonitorEvent(event, options);

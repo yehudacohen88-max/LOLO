@@ -1,24 +1,68 @@
 -- Rollback for supabase/single-voucher-enforcement.sql.
--- Restores the pre-enforcement schema (pilot-demo-voucher-guard.sql state).
+-- Restores the pre-enforcement schema while strictly preserving PR #46 security hardening
+-- (immutable search_path = '' and revoked PUBLIC/anon/authenticated EXECUTE).
+--
+-- NON-DESTRUCTIVE GUARD: Aborts immediately with an exception if public.late_payment_exceptions
+-- contains any rows OR if public.event_gifts contains contributions_closed_at / contributions_close_at data.
 -- Never an install step; not run by CI.
+
+do $$
+declare
+  exc_exists boolean := false;
+  close_data_exists boolean := false;
+begin
+  if to_regclass('public.late_payment_exceptions') is not null then
+    execute 'select exists (select 1 from public.late_payment_exceptions)' into exc_exists;
+    if exc_exists then
+      raise exception 'rollback_aborted_late_payment_exceptions_not_empty: Refusing destructive rollback because public.late_payment_exceptions contains data. Export/resolve exceptions before rolling back.';
+    end if;
+  end if;
+
+  if exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public'
+      and table_name = 'event_gifts'
+      and column_name = 'contributions_closed_at'
+  ) then
+    execute 'select exists (select 1 from public.event_gifts where contributions_closed_at is not null)' into close_data_exists;
+    if close_data_exists then
+      raise exception 'rollback_aborted_contributions_close_data_exists: Refusing destructive rollback because public.event_gifts.contributions_closed_at contains data. Preserve timestamps before rolling back.';
+    end if;
+  end if;
+
+  if exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public'
+      and table_name = 'event_gifts'
+      and column_name = 'contributions_close_at'
+  ) then
+    execute 'select exists (select 1 from public.event_gifts where contributions_close_at is not null)' into close_data_exists;
+    if close_data_exists then
+      raise exception 'rollback_aborted_contributions_close_data_exists: Refusing destructive rollback because public.event_gifts.contributions_close_at contains data. Preserve timestamps before rolling back.';
+    end if;
+  end if;
+end;
+$$;
 
 drop table if exists public.late_payment_exceptions;
 
 drop index if exists public.vouchers_single_active_per_gift_uidx;
 
+drop function if exists public.gift_contributions_are_closed(timestamptz, timestamptz);
 drop function if exists public.voucher_pending_order_count(uuid, uuid);
 drop function if exists public.voucher_single_enforcement_version();
 
 alter table public.event_gifts
   drop column if exists contributions_closed_at,
-  drop column if exists contributions_closed_by;
+  drop column if exists contributions_closed_by,
+  drop column if exists contributions_close_at;
 
--- Restore pilot-demo-voucher-guard.sql versions of vouchers_guard_issue and issue_gift_voucher
+-- Restore pilot-demo-voucher-guard.sql behavior while preserving PR #46 immutable search_path = ''
 create or replace function public.vouchers_guard_issue()
 returns trigger
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 declare
   available numeric;
@@ -56,24 +100,24 @@ begin
   end if;
 
   if coalesce(new.demo_only, false) then
-    if round(coalesce(new.amount, 0), 2) <= 0 then
+    if pg_catalog.round(coalesce(new.amount, 0), 2) <= 0 then
       raise exception 'voucher_amount_invalid';
     end if;
     return new;
   end if;
 
-  perform pg_advisory_xact_lock(
-    hashtext('lolo-voucher-gift'),
-    hashtext(new.gift_id::text)
+  perform pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtext('lolo-voucher-gift'),
+    pg_catalog.hashtext(new.gift_id::text)
   );
 
-  available := round(
+  available := pg_catalog.round(
     public.voucher_paid_amount(new.gift_id, new.event_id)
       - public.voucher_committed_amount(new.gift_id, new.id),
     2
   );
 
-  if new.status is distinct from 'CANCELLED' and round(new.amount, 2) > available then
+  if new.status is distinct from 'CANCELLED' and pg_catalog.round(new.amount, 2) > available then
     raise exception 'voucher_over_issue';
   end if;
 
@@ -102,7 +146,7 @@ create or replace function public.issue_gift_voucher(
 returns jsonb
 language plpgsql
 security definer
-set search_path = public
+set search_path = ''
 as $$
 declare
   gift_title text;
@@ -127,9 +171,9 @@ declare
   created_id uuid;
   existing public.vouchers%rowtype;
 begin
-  perform pg_advisory_xact_lock(
-    hashtext('lolo-voucher-gift'),
-    hashtext(p_gift_id::text)
+  perform pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtext('lolo-voucher-gift'),
+    pg_catalog.hashtext(p_gift_id::text)
   );
 
   select g.title, g.event_id, g.store_id, e.title
@@ -184,16 +228,16 @@ begin
     or p_allow_partial is null
     or p_allow_topup is null
     or p_redemption_method is null
-    or char_length(btrim(p_redemption_method)) = 0
-    or char_length(p_redemption_method) > 80
+    or pg_catalog.char_length(pg_catalog.btrim(p_redemption_method)) = 0
+    or pg_catalog.char_length(p_redemption_method) > 80
     or p_code is null
     or p_code !~ '^[A-Z0-9]{4}(-[A-Z0-9]{4}){3}$'
     or p_qr_secret is null
-    or char_length(p_qr_secret) < 32
-    or char_length(p_qr_secret) > 80
+    or pg_catalog.char_length(p_qr_secret) < 32
+    or pg_catalog.char_length(p_qr_secret) > 80
     or p_view_token is null
-    or char_length(p_view_token) < 32
-    or char_length(p_view_token) > 80
+    or pg_catalog.char_length(p_view_token) < 32
+    or pg_catalog.char_length(p_view_token) > 80
   then
     raise exception 'voucher_terms_invalid';
   end if;
@@ -202,9 +246,9 @@ begin
   committed := public.voucher_committed_amount(p_gift_id, null);
   simulated := public.voucher_simulated_amount(p_gift_id, p_event_id);
   demo_committed := public.voucher_demo_committed_amount(p_gift_id, null);
-  uncovered := greatest(0, round(committed - paid, 2));
-  available := round(paid - committed, 2);
-  demo_available := round(simulated - demo_committed - uncovered, 2);
+  uncovered := greatest(0, pg_catalog.round(committed - paid, 2));
+  available := pg_catalog.round(paid - committed, 2);
+  demo_available := pg_catalog.round(simulated - demo_committed - uncovered, 2);
   if available < 0 then
     available := 0;
   end if;
@@ -222,12 +266,12 @@ begin
     issue_amount := demo_available;
   end if;
 
-  if p_expected_amount is not null and round(p_expected_amount, 2) <> issue_amount then
+  if p_expected_amount is not null and pg_catalog.round(p_expected_amount, 2) <> issue_amount then
     raise exception 'voucher_amount_changed';
   end if;
 
-  issued_at := timezone('utc', now());
-  expires_at := issued_at + make_interval(days => p_validity_days);
+  issued_at := pg_catalog.timezone('utc', now());
+  expires_at := issued_at + pg_catalog.make_interval(days => p_validity_days);
 
   begin
     insert into public.vouchers (
@@ -244,7 +288,7 @@ begin
       p_idempotency_key, coalesce(event_title, ''), coalesce(gift_title, ''),
       coalesce(store_name, ''), store_logo,
       p_validity_days, p_allow_partial, p_allow_topup,
-      btrim(p_redemption_method), coalesce(p_validity_is_default, false),
+      pg_catalog.btrim(p_redemption_method), coalesce(p_validity_is_default, false),
       coalesce(p_partial_is_default, false), coalesce(p_topup_is_default, false),
       coalesce(p_method_is_default, false), issue_demo
     )
@@ -273,16 +317,21 @@ begin
 end;
 $$;
 
+-- Enforce PR #46 hardening (search_path = '' and strict ACLs) on all touched/related voucher functions
 do $$
 declare
   fn regprocedure;
 begin
+  if to_regprocedure('public.voucher_issue_payload(uuid, numeric, numeric, text, boolean)') is not null then
+    alter function public.voucher_issue_payload(uuid, numeric, numeric, text, boolean) set search_path = '';
+  end if;
+
   for fn in
     select p.oid::regprocedure
     from pg_proc p
     join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'public'
-      and p.proname in ('vouchers_guard_issue', 'issue_gift_voucher')
+      and p.proname in ('vouchers_guard_issue', 'issue_gift_voucher', 'voucher_issue_payload')
   loop
     execute format('revoke all on function %s from public, anon, authenticated', fn);
     execute format('grant execute on function %s to service_role', fn);

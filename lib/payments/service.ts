@@ -128,6 +128,7 @@ export async function confirmDemoCheckout(input: {
     return markOrderFailed(input.orderId, input.accessToken, DEMO_PROVIDER_NAME);
   }
   if (current.paymentStatus === "paid") {
+    await recordLatePaymentExceptionsForOrder(current.id);
     await triggerPaymentCompletedEffects(current.id);
     return current;
   }
@@ -205,6 +206,7 @@ export async function applyDemoWebhook(event: DemoPaymentEvent) {
     throw new Error("אישור התשלום נכשל.");
   }
   if (order.paymentStatus === "paid") {
+    await recordLatePaymentExceptionsForOrder(order.id);
     await triggerPaymentCompletedEffects(order.id);
     return { replayed: recorded.replayed, paidAt: order.paidAt };
   }

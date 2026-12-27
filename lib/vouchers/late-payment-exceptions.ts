@@ -1,4 +1,5 @@
 import "server-only";
+import { emitLatePaymentExceptionWriteFailed } from "@/lib/audit/monitor-log";
 import {
   AUDIT_ACTIONS,
   auditActor,
@@ -15,6 +16,16 @@ import {
   type LatePaymentReviewAction,
   type ProviderRefundCapability,
 } from "@/lib/vouchers/single-voucher-rules";
+
+export class LatePaymentExceptionRecordError extends Error {
+  status = 500;
+  code = "LATE_PAYMENT_EXCEPTION_RECORD_FAILED";
+
+  constructor(message = "תיעוד חריג התשלום המאוחר נכשל. הפעולה דווחה להתראה מיידית.") {
+    super(message);
+    this.name = "LatePaymentExceptionRecordError";
+  }
+}
 
 export type LatePaymentExceptionItem = {
   id: string;
@@ -74,13 +85,20 @@ function isMissingExceptionsTable(error: { code?: string; message?: string } | n
  * late_payment_exceptions record (keyed by order_id + gift_id) so zero money is orphaned
  * and no second voucher is ever issued.
  */
-export async function recordLatePaymentExceptionsForOrder(orderId: string): Promise<{
+export async function recordLatePaymentExceptionsForOrder(
+  orderId: string,
+  options?: {
+    client?: ReturnType<typeof getSupabaseServiceClient>;
+    fetchImpl?: typeof fetch;
+  },
+): Promise<{
   created: number;
 }> {
   if (!isUuid(orderId)) {
     return { created: 0 };
   }
-  const supabase = getSupabaseServiceClient();
+  const supabase = options?.client ?? getSupabaseServiceClient();
+  const alertOpts = options?.fetchImpl ? { fetchImpl: options.fetchImpl } : undefined;
 
   const { data: order, error: orderError } = await supabase
     .from("orders")
@@ -88,7 +106,14 @@ export async function recordLatePaymentExceptionsForOrder(orderId: string): Prom
     .eq("id", orderId)
     .maybeSingle();
 
-  if (orderError || !order || order.payment_status !== "paid") {
+  if (orderError) {
+    emitLatePaymentExceptionWriteFailed(
+      { orderId, errorCode: orderError.code, reason: "unavailable" },
+      alertOpts,
+    );
+    throw new LatePaymentExceptionRecordError();
+  }
+  if (!order || order.payment_status !== "paid") {
     return { created: 0 };
   }
 
@@ -97,7 +122,14 @@ export async function recordLatePaymentExceptionsForOrder(orderId: string): Prom
     .select("gift_id, amount")
     .eq("order_id", orderId);
 
-  if (itemsError || !items || items.length === 0) {
+  if (itemsError) {
+    emitLatePaymentExceptionWriteFailed(
+      { orderId, errorCode: itemsError.code, reason: "unavailable" },
+      alertOpts,
+    );
+    throw new LatePaymentExceptionRecordError();
+  }
+  if (!items || items.length === 0) {
     return { created: 0 };
   }
 
@@ -109,7 +141,17 @@ export async function recordLatePaymentExceptionsForOrder(orderId: string): Prom
     .in("gift_id", giftIds)
     .neq("status", "CANCELLED");
 
-  if (vouchersError || !vouchers || vouchers.length === 0) {
+  if (vouchersError) {
+    if (isMissingExceptionsTable(vouchersError)) {
+      return { created: 0 };
+    }
+    emitLatePaymentExceptionWriteFailed(
+      { orderId, errorCode: vouchersError.code, reason: "unavailable" },
+      alertOpts,
+    );
+    throw new LatePaymentExceptionRecordError();
+  }
+  if (!vouchers || vouchers.length === 0) {
     return { created: 0 };
   }
 
@@ -146,36 +188,55 @@ export async function recordLatePaymentExceptionsForOrder(orderId: string): Prom
       continue;
     }
 
-    const { data: inserted, error: insertError } = await supabase
-      .from("late_payment_exceptions")
-      .upsert(
+    let inserted: Array<{ id: string }> | null = null;
+    let insertError: { code?: string; message?: string } | null = null;
+    try {
+      const res = await supabase
+        .from("late_payment_exceptions")
+        .upsert(
+          {
+            event_id: order.event_id,
+            gift_id: giftId,
+            voucher_id: voucher.id,
+            order_id: order.id,
+            payment_attempt_id: attempt?.id ?? null,
+            amount,
+            currency: "ILS",
+            payment_provider: provider,
+            provider_capability: capability,
+            status: "pending_review",
+            recommended_action: recommendedAction,
+          },
+          { onConflict: "order_id,gift_id", ignoreDuplicates: true },
+        )
+        .select("id");
+      inserted = (res.data as Array<{ id: string }> | null) ?? null;
+      insertError = res.error;
+    } catch {
+      emitLatePaymentExceptionWriteFailed(
         {
-          event_id: order.event_id,
-          gift_id: giftId,
-          voucher_id: voucher.id,
-          order_id: order.id,
-          payment_attempt_id: attempt?.id ?? null,
-          amount,
-          currency: "ILS",
-          payment_provider: provider,
-          provider_capability: capability,
-          status: "pending_review",
-          recommended_action: recommendedAction,
+          orderId: order.id,
+          giftId,
+          voucherId: voucher.id,
+          reason: "exception",
         },
-        { onConflict: "order_id,gift_id", ignoreDuplicates: true },
-      )
-      .select("id");
+        alertOpts,
+      );
+      throw new LatePaymentExceptionRecordError();
+    }
 
     if (insertError) {
-      if (isMissingExceptionsTable(insertError)) {
-        console.warn("[LOLO] late_payment_exceptions table not installed yet; skipping record.");
-        return { created };
-      }
-      console.error("[LOLO] late payment exception insert failed", {
-        code: insertError.code,
-        message: insertError.message,
-      });
-      continue;
+      emitLatePaymentExceptionWriteFailed(
+        {
+          orderId: order.id,
+          giftId,
+          voucherId: voucher.id,
+          errorCode: insertError.code,
+          reason: isMissingExceptionsTable(insertError) ? "unconfigured" : "rejected",
+        },
+        alertOpts,
+      );
+      throw new LatePaymentExceptionRecordError();
     }
 
     if (inserted && inserted.length > 0) {

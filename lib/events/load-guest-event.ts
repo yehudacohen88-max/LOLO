@@ -8,6 +8,7 @@ const EVENT_COLUMNS =
   "id, slug, title, host_name, event_type, event_date, event_time, venue_name, address, message, cover_image, gift_mode, money_amounts, allow_custom_amount, money_display, created_at";
 
 const GIFT_COLUMNS = [
+  "id, event_id, title, description, target_amount, icon, image_url, source, priority, active, store_name, contributions_closed_at, contributions_close_at",
   "id, event_id, title, description, target_amount, icon, image_url, source, priority, active, store_name, contributions_closed_at",
   "id, event_id, title, description, target_amount, icon, image_url, source, priority, active, store_name",
   "id, event_id, title, description, target_amount, icon, image_url, source, priority, active",

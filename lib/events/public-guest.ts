@@ -16,6 +16,7 @@ export const PUBLIC_GIFT_KEYS = [
   "storeId",
   "storeName",
   "contributionsClosed",
+  "contributionsCloseAt",
 ] as const;
 
 export const PUBLIC_FUNDING_GIFT_KEYS = [
@@ -91,6 +92,7 @@ function publicGift(gift: EventGift): EventGift {
     storeId: null,
     storeName: gift.storeName,
     contributionsClosed: Boolean(gift.contributionsClosed),
+    contributionsCloseAt: gift.contributionsCloseAt ?? null,
   };
 }
 

@@ -41,9 +41,39 @@ export type LatePaymentReviewAction =
  * 3. Zero in-flight / pending payments for the gift.
  * 4. Reconciled paid total must be > 0.
  */
+/**
+ * Single source of truth for gift contribution closure:
+ * Closed iff manually closed (contributionsClosedAt set) OR scheduled closing time reached (now >= contributionsCloseAt).
+ */
+export function isGiftContributionsClosed(input: {
+  contributionsClosedAt?: string | null;
+  contributionsCloseAt?: string | null;
+  now?: Date | number;
+}): boolean {
+  if (input.contributionsClosedAt) {
+    return true;
+  }
+  if (!input.contributionsCloseAt) {
+    return false;
+  }
+  const closeMs = Date.parse(input.contributionsCloseAt);
+  if (!Number.isFinite(closeMs)) {
+    return false;
+  }
+  const nowMs =
+    input.now instanceof Date
+      ? input.now.getTime()
+      : typeof input.now === "number"
+        ? input.now
+        : Date.now();
+  return nowMs >= closeMs;
+}
+
 export function evaluateSingleVoucherGate(input: {
   hasActiveVoucher: boolean;
   contributionsClosedAt: string | null | undefined;
+  contributionsCloseAt?: string | null | undefined;
+  now?: Date | number;
   pendingOrderCount: number;
   paidAmount: number;
   simulatedPaidAmount?: number;
@@ -55,7 +85,13 @@ export function evaluateSingleVoucherGate(input: {
       message: "כבר הונפק שובר למתנה זו. ניתן להנפיק שובר אחד בלבד לכל מתנה.",
     };
   }
-  if (!input.contributionsClosedAt) {
+  if (
+    !isGiftContributionsClosed({
+      contributionsClosedAt: input.contributionsClosedAt,
+      contributionsCloseAt: input.contributionsCloseAt,
+      now: input.now,
+    })
+  ) {
     return {
       ready: false,
       code: "CONTRIBUTIONS_OPEN",

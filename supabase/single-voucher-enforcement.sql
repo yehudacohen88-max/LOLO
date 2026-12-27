@@ -1,5 +1,5 @@
--- Single-voucher enforcement, contributions close gate, pending-payment settlement gate,
--- and structured late-payment exception workflow.
+-- Single-voucher enforcement, contributions close gate (manual + automatic schedule),
+-- pending-payment settlement gate, and structured late-payment exception workflow.
 -- NOT APPLIED to Production — requires separate explicit approval before running on Production.
 --
 -- Prerequisites:
@@ -10,12 +10,15 @@
 -- Safe to re-run (idempotent).
 -- Rollback: supabase/single-voucher-enforcement-rollback.sql
 
--- 1. Contributions close state on event_gifts
+-- 1. Contributions close state (manual + automatic scheduled timestamp) on event_gifts
 alter table public.event_gifts
   add column if not exists contributions_closed_at timestamptz;
 
 alter table public.event_gifts
   add column if not exists contributions_closed_by text;
+
+alter table public.event_gifts
+  add column if not exists contributions_close_at timestamptz;
 
 -- 2. Strictly one non-cancelled voucher per gift
 create unique index if not exists vouchers_single_active_per_gift_uidx
@@ -70,7 +73,22 @@ alter table public.late_payment_exceptions force row level security;
 revoke all on table public.late_payment_exceptions from public, anon, authenticated;
 grant select, insert, update on table public.late_payment_exceptions to service_role;
 
--- 4. Pending/in-flight payment count for a gift
+-- 4. Effective closure helper: manual close OR reached automatic scheduled timestamp
+create or replace function public.gift_contributions_are_closed(
+  p_closed_at timestamptz,
+  p_close_at timestamptz
+)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select p_closed_at is not null
+    or (p_close_at is not null and pg_catalog.timezone('utc', now()) >= p_close_at);
+$$;
+
+-- 5. Pending/in-flight payment count for a gift
 create or replace function public.voucher_pending_order_count(
   p_gift_id uuid,
   p_event_id uuid
@@ -100,7 +118,7 @@ as $$
     );
 $$;
 
--- 5. Hardened voucher guard trigger: enforces single active voucher per gift + immutability
+-- 6. Hardened voucher guard trigger: enforces single active voucher per gift + immutability
 create or replace function public.vouchers_guard_issue()
 returns trigger
 language plpgsql
@@ -183,7 +201,7 @@ begin
 end;
 $$;
 
--- 6. Hardened issue_gift_voucher: row-level lock + single-voucher + closed + 0 pending + reconciliation
+-- 7. Hardened issue_gift_voucher: row-level lock + single-voucher + closed (manual or auto) + 0 pending + reconciliation
 create or replace function public.issue_gift_voucher(
   p_event_id uuid,
   p_gift_id uuid,
@@ -212,6 +230,7 @@ declare
   gift_event uuid;
   gift_store uuid;
   gift_closed_at timestamptz;
+  gift_close_at timestamptz;
   event_title text;
   linked_active boolean;
   store_name text;
@@ -239,8 +258,8 @@ begin
   );
 
   -- Row-level lock on event_gifts prevents concurrent issuance races
-  select g.title, g.event_id, g.store_id, g.contributions_closed_at, e.title
-    into gift_title, gift_event, gift_store, gift_closed_at, event_title
+  select g.title, g.event_id, g.store_id, g.contributions_closed_at, g.contributions_close_at, e.title
+    into gift_title, gift_event, gift_store, gift_closed_at, gift_close_at, event_title
   from public.event_gifts g
   join public.events e on e.id = g.event_id
   where g.id = p_gift_id
@@ -279,8 +298,8 @@ begin
     raise exception 'voucher_already_issued';
   end if;
 
-  -- Gate 2: Contributions must be closed before voucher issuance
-  if gift_closed_at is null then
+  -- Gate 2: Contributions must be closed (manually or by reaching scheduled contributions_close_at)
+  if not public.gift_contributions_are_closed(gift_closed_at, gift_close_at) then
     raise exception 'voucher_contributions_open';
   end if;
 
@@ -469,9 +488,9 @@ as $$
 $$;
 
 comment on function public.voucher_single_enforcement_version() is
-  'Returns 1 once single-voucher enforcement, contributions close gate, pending-payment gate, and late_payment_exceptions are installed.';
+  'Returns 1 once single-voucher enforcement, contributions close gate (manual + automatic), pending-payment gate, and late_payment_exceptions are installed.';
 
--- 7. Revoke EXECUTE from public, anon, authenticated; grant only to service_role
+-- 8. Revoke EXECUTE from public, anon, authenticated; grant only to service_role
 do $$
 declare
   fn regprocedure;
@@ -482,6 +501,7 @@ begin
     join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'public'
       and p.proname in (
+        'gift_contributions_are_closed',
         'voucher_pending_order_count',
         'voucher_single_enforcement_version',
         'vouchers_guard_issue',

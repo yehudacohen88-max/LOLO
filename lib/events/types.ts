@@ -12,6 +12,7 @@ export type EventGift = {
   storeId: string | null;
   storeName: string;
   contributionsClosed?: boolean;
+  contributionsCloseAt?: string | null;
 };
 
 export type StoredEvent = {

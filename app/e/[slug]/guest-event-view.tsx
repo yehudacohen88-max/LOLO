@@ -54,6 +54,7 @@ type DisplayGift = {
   imageUrl: string;
   storeName: string;
   contributionsClosed?: boolean;
+  contributionsCloseAt?: string | null;
 };
 
 export type CelebrationPreview = {
@@ -111,6 +112,7 @@ function giftsFromEvent(stored: StoredEvent): DisplayGift[] {
       imageUrl: gift.imageUrl,
       storeName: gift.storeName,
       contributionsClosed: gift.contributionsClosed,
+      contributionsCloseAt: gift.contributionsCloseAt ?? null,
     }));
 }
 

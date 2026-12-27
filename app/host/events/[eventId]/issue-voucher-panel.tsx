@@ -16,6 +16,7 @@ import { BETA_CLARITY } from "@/app/design/beta-notice";
 import { DEMO_VOUCHER_LABEL } from "@/lib/vouchers/demo-funding";
 import { visibleHostStores } from "@/app/design/host-stores";
 import { userFacingMessage } from "@/app/design/user-error";
+import { isGiftContributionsClosed } from "@/lib/vouchers/single-voucher-rules";
 import type { HostDashboardGift } from "@/lib/host/dashboard";
 import type { VoucherStoreOption } from "@/lib/vouchers/types";
 
@@ -43,6 +44,24 @@ export default function IssueVoucherPanel({
   const [notice, setNotice] = useState("");
   const [saving, setSaving] = useState(false);
   const [closing, setClosing] = useState(false);
+  const [scheduling, setScheduling] = useState(false);
+  const [closeAtDraft, setCloseAtDraft] = useState(() => {
+    if (!gift.contributionsCloseAt) return "";
+    const d = new Date(gift.contributionsCloseAt);
+    if (!Number.isFinite(d.getTime())) return "";
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return (
+      d.getFullYear() +
+      "-" +
+      pad(d.getMonth() + 1) +
+      "-" +
+      pad(d.getDate()) +
+      "T" +
+      pad(d.getHours()) +
+      ":" +
+      pad(d.getMinutes())
+    );
+  });
   const [toppingUp, setToppingUp] = useState(false);
   const [topUpOpen, setTopUpOpen] = useState(false);
   const shortfall =
@@ -60,7 +79,10 @@ export default function IssueVoucherPanel({
   const demoIssue = simulatedPaid > 0 && realPaid <= 0;
   const issueAmount = demoIssue ? (gift.demoAvailableAmount ?? 0) : gift.availableAmount;
   const hasActiveVoucher = gift.vouchers.some((v) => v.status !== "CANCELLED");
-  const isClosed = Boolean(gift.contributionsClosedAt);
+  const isClosed = isGiftContributionsClosed({
+    contributionsClosedAt: gift.contributionsClosedAt,
+    contributionsCloseAt: gift.contributionsCloseAt,
+  });
   const pendingCount = gift.pendingOrderCount ?? (gift.pendingAmount > 0 ? 1 : 0);
   const hasPending = pendingCount > 0 || gift.pendingAmount > 0;
   const canIssueNow =
@@ -114,6 +136,52 @@ export default function IssueVoucherPanel({
       setError(userFacingMessage(nextError, "סגירת ההשתתפויות נכשלה."));
     } finally {
       setClosing(false);
+    }
+  }
+
+  async function saveCloseSchedule(nextCloseAt: string | null) {
+    if (disabled || scheduling || hasActiveVoucher) {
+      return;
+    }
+    setScheduling(true);
+    setError("");
+    setNotice("");
+    try {
+      let iso: string | null = null;
+      if (nextCloseAt) {
+        const parsed = new Date(nextCloseAt);
+        if (!Number.isFinite(parsed.getTime())) {
+          throw new Error("מועד הסגירה האוטומטית אינו תקין.");
+        }
+        iso = parsed.toISOString();
+      }
+      const response = await fetch(
+        "/api/host/events/" + eventId + "/gifts/" + gift.id + "/close-contributions",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ closeAt: iso }),
+        },
+      );
+      const payload = (await response.json()) as {
+        ok?: boolean;
+        contributionsCloseAt?: string | null;
+        error?: string;
+      };
+      if (!response.ok || !payload.ok) {
+        throw new Error(payload.error || "שמירת מועד הסגירה נכשלה.");
+      }
+      if (!iso) {
+        setCloseAtDraft("");
+        setNotice("מועד הסגירה האוטומטית בוטל.");
+      } else {
+        setNotice("נקבע מועד סגירה אוטומטית להשתתפויות. עם הגעת המועד ההשתתפויות ייסגרו אוטומטית.");
+      }
+      router.refresh();
+    } catch (nextError) {
+      setError(userFacingMessage(nextError, "שמירת מועד הסגירה נכשלה."));
+    } finally {
+      setScheduling(false);
     }
   }
 
@@ -324,15 +392,50 @@ export default function IssueVoucherPanel({
           ) : null}
 
           {!isClosed ? (
-            <button
-              type="button"
-              onClick={closeContributions}
-              disabled={disabled || closing}
-              data-close-contributions-btn="true"
-              className="inline-flex h-11 w-full items-center justify-center rounded-full border border-foreground bg-white px-5 text-sm font-semibold text-foreground hover:bg-neutral-50 disabled:opacity-50"
-            >
-              {closing ? "סוגרים השתתפויות..." : "סגירת השתתפויות למתנה"}
-            </button>
+            <>
+              <div className="rounded-2xl border border-border bg-white p-3" data-auto-close-box="true">
+                <label className="flex flex-col gap-1 text-xs font-semibold text-foreground">
+                  מועד סגירה אוטומטי להשתתפויות
+                  <input
+                    type="datetime-local"
+                    dir="ltr"
+                    value={closeAtDraft}
+                    onChange={(e) => setCloseAtDraft(e.target.value)}
+                    disabled={disabled || scheduling}
+                    className="h-10 rounded-xl border border-border bg-white px-3 text-sm font-normal"
+                  />
+                </label>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={disabled || scheduling || !closeAtDraft}
+                    onClick={() => saveCloseSchedule(closeAtDraft)}
+                    className="inline-flex h-9 items-center justify-center rounded-full border border-foreground bg-white px-4 text-xs font-semibold text-foreground disabled:opacity-50"
+                  >
+                    {scheduling ? "שומרים..." : "שמירת מועד סגירה אוטומטי"}
+                  </button>
+                  {gift.contributionsCloseAt ? (
+                    <button
+                      type="button"
+                      disabled={disabled || scheduling}
+                      onClick={() => saveCloseSchedule(null)}
+                      className="inline-flex h-9 items-center justify-center rounded-full border border-border bg-white px-3 text-xs font-semibold text-muted disabled:opacity-50"
+                    >
+                      ביטול מועד
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={closeContributions}
+                disabled={disabled || closing}
+                data-close-contributions-btn="true"
+                className="inline-flex h-11 w-full items-center justify-center rounded-full border border-foreground bg-white px-5 text-sm font-semibold text-foreground hover:bg-neutral-50 disabled:opacity-50"
+              >
+                {closing ? "סוגרים השתתפויות..." : "סגירת השתתפויות למתנה"}
+              </button>
+            </>
           ) : hasPending ? (
             <p className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-950">
               ההנפקה ממתינה להכרעה ב-{pendingCount} תשלומים שבתהליך ({formatGiftAmount(gift.pendingAmount)}).
