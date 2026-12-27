@@ -212,7 +212,7 @@ describe("2. Strict scrubbing on monitor logs", () => {
 });
 
 describe("3. Every AUDIT_ACTIONS entry classified with exact severity", () => {
-  it("classifies all 14 critical and 9 standard actions with no gaps", () => {
+  it("classifies all 17 critical and 10 standard actions with no gaps", () => {
     const expectedCritical = new Set<SensitiveAuditAction>([
       AUDIT_ACTIONS.settingsGuestFeeUpdate,
       AUDIT_ACTIONS.settingsSettlementUpdate,
@@ -228,11 +228,14 @@ describe("3. Every AUDIT_ACTIONS entry classified with exact severity", () => {
       AUDIT_ACTIONS.orderRefund,
       AUDIT_ACTIONS.voucherRedeem,
       AUDIT_ACTIONS.voucherIssue,
+      AUDIT_ACTIONS.giftContributionsClose,
+      AUDIT_ACTIONS.hostGiftTopUp,
+      AUDIT_ACTIONS.latePaymentExceptionReview,
     ]);
 
     const allActions = Object.values(AUDIT_ACTIONS);
-    assert.equal(allActions.length, 23);
-    assert.equal(expectedCritical.size, 14);
+    assert.equal(allActions.length, 27);
+    assert.equal(expectedCritical.size, 17);
 
     for (const action of allActions) {
       const crit = AUDIT_CRITICALITY[action];

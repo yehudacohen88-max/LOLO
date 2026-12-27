@@ -249,6 +249,18 @@ begin
   end if;
 
   if not skip_vouchers then
+    if exists (
+      select 1 from information_schema.columns
+      where table_schema = 'public'
+        and table_name = 'event_gifts'
+        and column_name = 'contributions_closed_at'
+    ) then
+      update public.event_gifts
+      set contributions_closed_at = timezone('utc', now()),
+          contributions_closed_by = 'demo-seed'
+      where id in (gift_bike, gift_headphones);
+    end if;
+
     issued := public.issue_gift_voucher(
       event_id,
       gift_bike,

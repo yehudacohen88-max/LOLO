@@ -1,3 +1,4 @@
+import { isGiftContributionsClosed } from "@/lib/vouchers/single-voucher-rules";
 import type { EventGift, StoredEvent } from "./types";
 
 export const GUEST_EVENT_FIELDS = [
@@ -51,6 +52,8 @@ export type GuestGiftRow = {
   priority?: number | null;
   active?: boolean | null;
   store_name?: string | null;
+  contributions_closed_at?: string | null;
+  contributions_close_at?: string | null;
 };
 
 function text(value: string | null | undefined) {
@@ -72,6 +75,13 @@ function toGift(row: GuestGiftRow): EventGift {
     active: row.active !== false,
     storeId: null,
     storeName: text(row.store_name).trim(),
+    ...(isGiftContributionsClosed({
+      contributionsClosedAt: row.contributions_closed_at,
+      contributionsCloseAt: row.contributions_close_at,
+    })
+      ? { contributionsClosed: true }
+      : {}),
+    ...(row.contributions_close_at ? { contributionsCloseAt: String(row.contributions_close_at) } : {}),
   };
 }
 

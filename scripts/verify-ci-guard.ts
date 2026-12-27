@@ -101,6 +101,7 @@ describe("local SQL order", () => {
       "supabase/payments-attempts.sql",
       "supabase/voucher-term-defaults.sql",
       "supabase/pilot-demo-voucher-guard.sql",
+      "supabase/single-voucher-enforcement.sql",
       "supabase/host-identity.sql",
       "supabase/support-notes.sql",
       "supabase/notifications-and-documents.sql",

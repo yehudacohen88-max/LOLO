@@ -15,6 +15,7 @@ import {
 } from "@/lib/orders/repository";
 import type { StoredOrder } from "@/lib/orders/types";
 import { getSupabaseServiceClient } from "@/lib/supabase/server";
+import { recordLatePaymentExceptionsForOrder } from "@/lib/vouchers/late-payment-exceptions";
 import { cancelVoucher } from "@/lib/vouchers/repository";
 import { planVoucherRefundRelease, refundCoversRemainder } from "@/lib/vouchers/refund-release";
 import { performDemoRefund, type DemoRefundRecord } from "./demo-refund";
@@ -127,6 +128,7 @@ export async function confirmDemoCheckout(input: {
     return markOrderFailed(input.orderId, input.accessToken, DEMO_PROVIDER_NAME);
   }
   if (current.paymentStatus === "paid") {
+    await recordLatePaymentExceptionsForOrder(current.id);
     await triggerPaymentCompletedEffects(current.id);
     return current;
   }
@@ -148,6 +150,7 @@ export async function confirmDemoCheckout(input: {
     paymentReference: recorded.attempt.providerReference,
     paidAt: recorded.attempt.paidAt,
   });
+  await recordLatePaymentExceptionsForOrder(paid.id);
   await triggerPaymentCompletedEffects(paid.id);
   return paid;
 }
@@ -203,6 +206,7 @@ export async function applyDemoWebhook(event: DemoPaymentEvent) {
     throw new Error("אישור התשלום נכשל.");
   }
   if (order.paymentStatus === "paid") {
+    await recordLatePaymentExceptionsForOrder(order.id);
     await triggerPaymentCompletedEffects(order.id);
     return { replayed: recorded.replayed, paidAt: order.paidAt };
   }
@@ -211,6 +215,7 @@ export async function applyDemoWebhook(event: DemoPaymentEvent) {
     paymentReference: recorded.attempt.providerReference,
     paidAt: recorded.attempt.paidAt,
   });
+  await recordLatePaymentExceptionsForOrder(paid.id);
   await triggerPaymentCompletedEffects(paid.id);
   return { replayed: recorded.replayed, paidAt: paid.paidAt };
 }

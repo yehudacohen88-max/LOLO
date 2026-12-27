@@ -53,6 +53,8 @@ type DisplayGift = {
   price: number;
   imageUrl: string;
   storeName: string;
+  contributionsClosed?: boolean;
+  contributionsCloseAt?: string | null;
 };
 
 export type CelebrationPreview = {
@@ -109,6 +111,8 @@ function giftsFromEvent(stored: StoredEvent): DisplayGift[] {
       price: gift.targetAmount,
       imageUrl: gift.imageUrl,
       storeName: gift.storeName,
+      contributionsClosed: gift.contributionsClosed,
+      contributionsCloseAt: gift.contributionsCloseAt ?? null,
     }));
 }
 
@@ -431,6 +435,14 @@ export default function GuestEventView({
     const errorId = `amount-error-${gift.id}`;
     const fundedAmount = fundedFor(gift);
     const targetAmount = gift.price > 0 ? gift.price : null;
+
+    if (gift.contributionsClosed) {
+      return (
+        <div data-gift-closed="true" className="mt-3 rounded-2xl border border-border bg-neutral-50 px-4 py-3 text-sm font-semibold text-muted">
+          ההשתתפויות למתנה זו נסגרו
+        </div>
+      );
+    }
 
     return (
       <div>

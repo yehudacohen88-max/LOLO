@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getOrderForGuest, upsertPendingOrder } from "@/lib/orders/repository";
+import { ContributionsClosedError, getOrderForGuest, upsertPendingOrder } from "@/lib/orders/repository";
 import { attachRefundSummary } from "@/lib/payments/ledger";
 import {
   GUEST_BODY_BYTES,
@@ -113,6 +113,9 @@ export async function POST(request: Request) {
 
     return NextResponse.json(toPublicOrder(order));
   } catch (error) {
+    if (error instanceof ContributionsClosedError) {
+      return NextResponse.json({ error: error.message, code: error.code }, { status: 409 });
+    }
     if (error instanceof Error && error.message === GUEST_EVENT_MISS.error) {
       return guestEventMissResponse();
     }

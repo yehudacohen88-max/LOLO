@@ -49,19 +49,20 @@ The order below is the `full` profile. The default `ci` profile is the same list
 13. `supabase/payments-attempts.sql`
 14. `supabase/voucher-term-defaults.sql`
 15. `supabase/pilot-demo-voucher-guard.sql`
-16. `supabase/host-identity.sql`
-17. `supabase/support-notes.sql`
-18. `supabase/notifications-and-documents.sql`
-19. `supabase/pilot-feedback.sql`
-20. `supabase/events-anon-read.sql`
-21. `supabase/settlements.sql`
-22. `supabase/settlement-exclude-demo.sql`
-23. `supabase/audit-events.sql`
-24. `supabase/security-hardening-functions.sql`
-25. `scripts/audit-demo-vouchers.sql`
-26. `supabase/readonly/test-data-inventory.sql`
-27. `supabase/pilot-isolate-test-data.sql`
-28. `supabase/demo-seed.sql`
+16. `supabase/single-voucher-enforcement.sql`
+17. `supabase/host-identity.sql`
+18. `supabase/support-notes.sql`
+19. `supabase/notifications-and-documents.sql`
+20. `supabase/pilot-feedback.sql`
+21. `supabase/events-anon-read.sql`
+22. `supabase/settlements.sql`
+23. `supabase/settlement-exclude-demo.sql`
+24. `supabase/audit-events.sql`
+25. `supabase/security-hardening-functions.sql`
+26. `scripts/audit-demo-vouchers.sql`
+27. `supabase/readonly/test-data-inventory.sql`
+28. `supabase/pilot-isolate-test-data.sql`
+29. `supabase/demo-seed.sql`
 
 Steps 1–12 match the README install order. Step 20 closes anonymous reads of events and gifts, after the host-identity columns. The local database always has the server that reads events, so CI applies that file in the same run as the first install file. Re-running the first file by itself would open anonymous reads again; the script only applies it as part of this list. Step 20 is local and CI only. The 24 Nov 2026 Production read already has no policies on events and event gifts, so that file is not a Production migration. The Production list is docs/system/production-sql-list.md.
 
@@ -84,6 +85,7 @@ Step 27 is local test data. It is not part of deploy. It runs only in the `full`
 | `supabase/settlements-rollback.sql` | Rollback for `settlements.sql`. Never an install step. |
 | `supabase/settlement-exclude-demo-rollback.sql` | Rollback for `settlement-exclude-demo.sql`. Never an install step. |
 | `supabase/security-hardening-functions-rollback.sql` | Rollback for `security-hardening-functions.sql`. Never an install step. |
+| `supabase/single-voucher-enforcement-rollback.sql` | Rollback for `single-voucher-enforcement.sql`. Never an install step. |
 
 Commented SQL in `docs/upload-rate-limit-proposal.md` is not a database file and is not applied.
 

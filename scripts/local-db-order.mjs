@@ -27,6 +27,7 @@ const sharedAfterVouchers = [
   "supabase/payments-attempts.sql",
   "supabase/voucher-term-defaults.sql",
   "supabase/pilot-demo-voucher-guard.sql",
+  "supabase/single-voucher-enforcement.sql",
   "supabase/host-identity.sql",
   "supabase/support-notes.sql",
   "supabase/notifications-and-documents.sql",
@@ -87,4 +88,6 @@ export const skippedSql = {
     "rollback only: undoes settlement-exclude-demo.sql. Never an install step and not run by CI.",
   "supabase/security-hardening-functions-rollback.sql":
     "rollback only: undoes security-hardening-functions.sql. Never an install step and not run by CI.",
+  "supabase/single-voucher-enforcement-rollback.sql":
+    "rollback only: undoes single-voucher-enforcement.sql. Never an install step and not run by CI.",
 };
