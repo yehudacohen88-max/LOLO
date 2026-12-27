@@ -669,7 +669,7 @@ describe(
         // Prepare extensions + apply full ci profile (including single-voucher-enforcement.sql + security-hardening-functions.sql)
         assert.equal(
           runPsql(container, scratchDb, {
-            sql: "create extension if not exists pgcrypto; grant usage on schema public to anon, authenticated, service_role; create schema if not exists storage; create table if not exists storage.buckets (id text primary key, name text not null, public boolean, file_size_limit bigint, allowed_mime_types text[]);",
+            sql: "create extension if not exists pgcrypto; grant usage on schema public to anon, authenticated, service_role; create schema if not exists storage; create table if not exists storage.buckets (id text primary key, name text not null, public boolean, file_size_limit bigint, allowed_mime_types text[]); create table if not exists storage.objects (id uuid primary key, bucket_id text);",
           }).status,
           0,
         );
