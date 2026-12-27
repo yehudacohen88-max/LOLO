@@ -11,6 +11,9 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  outputFileTracingIncludes: {
+    "/api/host/events/[eventId]/greetings/pdf": ["./assets/fonts/**/*"],
+  },
   async headers() {
     return [
       { source: "/", headers: securityHeaders },
