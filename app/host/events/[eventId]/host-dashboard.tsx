@@ -1,5 +1,6 @@
 import Link from "next/link";
 import LoloMark from "@/app/design/lolo-mark";
+import VoucherReconciliationNotice from "./voucher-reconciliation-notice";
 import styles from "@/app/design/bold-host.module.css";
 import FundingProgress from "@/components/funding-progress";
 import GiftTimeline from "@/components/gift-timeline";
@@ -419,6 +420,7 @@ export default function HostDashboard({
           </div>
         </section>
 
+        {sample ? null : <VoucherReconciliationNotice eventId={data.eventId} />}
         {sample ? null : <HostVoucherBalances eventId={data.eventId} />}
 
         <div className={styles.wide}>
