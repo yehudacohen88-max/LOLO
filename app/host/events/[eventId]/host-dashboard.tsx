@@ -210,6 +210,11 @@ export default function HostDashboard({
           <a href="#host-balances">יתרות</a>
           <a href="#host-finance">כספים</a>
           <a href="#host-guests">מוזמנים</a>
+          {sample ? null : (
+            <Link href={`/host/events/${encodeURIComponent(data.eventId)}/greetings`}>
+              כרטיס ברכות (PDF)
+            </Link>
+          )}
         </nav>
 
         <section className={styles.card} id="host-overview" data-host-shot="overview">
@@ -334,6 +339,13 @@ export default function HostDashboard({
         <section className={styles.card} id="host-orders" data-host-shot="orders">
           <h2>הזמנות אורחים</h2>
           <p className={styles.help}>הסכומים, הברכות והסטטוס נטענים מהשרת.</p>
+          {sample ? null : (
+            <p className={styles.help}>
+              <Link href={`/host/events/${encodeURIComponent(data.eventId)}/greetings`}>
+                פתיחת כרטיס ברכות (PDF) ←
+              </Link>
+            </p>
+          )}
           {data.orders.length === 0 ? (
             <div className={styles.empty}>
               <p>אין הזמנות עדיין. כשאורחים יבחרו מתנות, ההזמנות יופיעו כאן.</p>
