@@ -69,6 +69,45 @@ export type ProviderCapabilityMatrix = {
   reconciliationReports: CapabilitySupportLevel;
 };
 
+/**
+ * Funds-holding / custody and merchant payout capabilities that must never be
+ * presented as confirmed or approved before written vendor confirmation.
+ */
+export const VENDOR_CONFIRMATION_REQUIRED_CAPABILITIES = [
+  "licensedFundsCustody",
+  "redemptionGatedRelease",
+  "partialRedemptionPartialRelease",
+] as const satisfies readonly (keyof ProviderCapabilityMatrix)[];
+
+export type VendorConfirmationRequiredCapability =
+  (typeof VENDOR_CONFIRMATION_REQUIRED_CAPABILITIES)[number];
+
+/**
+ * Explicit written-confirmation status for custody and payout capabilities.
+ * Both fields stay unconfirmed until the vendor confirms in writing; changing
+ * them requires attaching the written confirmation reference.
+ */
+export type VendorFundsCapabilityConfirmation = {
+  readonly writtenConfirmationReceived: false;
+  readonly writtenConfirmationRef: null;
+  readonly status: "requires_vendor_confirmation";
+  readonly capabilities: Readonly<
+    Record<VendorConfirmationRequiredCapability, "requires_vendor_confirmation">
+  >;
+};
+
+export const UNCONFIRMED_VENDOR_FUNDS_CAPABILITIES: VendorFundsCapabilityConfirmation =
+  Object.freeze({
+    writtenConfirmationReceived: false,
+    writtenConfirmationRef: null,
+    status: "requires_vendor_confirmation",
+    capabilities: Object.freeze({
+      licensedFundsCustody: "requires_vendor_confirmation",
+      redemptionGatedRelease: "requires_vendor_confirmation",
+      partialRedemptionPartialRelease: "requires_vendor_confirmation",
+    }),
+  });
+
 export type SandboxCandidateStatus = {
   id: SandboxPaymentCandidateId;
   displayName: string;
@@ -79,6 +118,8 @@ export type SandboxCandidateStatus = {
   requiredEnvVars: readonly string[];
   missingEnvVars: string[];
   capabilities: ProviderCapabilityMatrix;
+  /** Custody / redemption-gated release / partial transfer: unconfirmed until written vendor approval. */
+  vendorFundsConfirmation: VendorFundsCapabilityConfirmation;
   vendorBlockers: string[];
 };
 

@@ -2,6 +2,7 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { roundMoney } from "@/lib/money";
 import { createLiveProviderStub } from "../live-stub";
 import {
+  UNCONFIRMED_VENDOR_FUNDS_CAPABILITIES,
   assertRefundAllowed,
   assertSandboxOnlyMode,
   computeRedemptionRelease,
@@ -35,9 +36,9 @@ export const PAYME_SANDBOX_REQUIRED_ENV_VARS = [
 export const PAYME_CAPABILITIES: ProviderCapabilityMatrix = {
   hostedCheckoutMultiGuest: "native_api",
   singleVoucherAlignment: "native_api",
-  licensedFundsCustody: "external_legal_dependency",
-  redemptionGatedRelease: "native_api",
-  partialRedemptionPartialRelease: "native_api",
+  licensedFundsCustody: "requires_vendor_confirmation",
+  redemptionGatedRelease: "requires_vendor_confirmation",
+  partialRedemptionPartialRelease: "requires_vendor_confirmation",
   configurableCommissionSplit: "native_api",
   fullAndPartialRefunds: "native_api",
   signedWebhooks: "native_api",
@@ -156,6 +157,7 @@ export function evaluatePayMeSandboxStatus(env: SandboxEnv): SandboxCandidateSta
     requiredEnvVars: PAYME_SANDBOX_REQUIRED_ENV_VARS,
     missingEnvVars,
     capabilities: PAYME_CAPABILITIES,
+    vendorFundsConfirmation: UNCONFIRMED_VENDOR_FUNDS_CAPABILITIES,
     vendorBlockers: [...PAYME_VENDOR_BLOCKERS],
   };
 }

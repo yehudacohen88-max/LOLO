@@ -2,6 +2,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { roundMoney } from "@/lib/money";
 import { createLiveProviderStub } from "../live-stub";
 import {
+  UNCONFIRMED_VENDOR_FUNDS_CAPABILITIES,
   assertRefundAllowed,
   assertSandboxOnlyMode,
   computeRedemptionRelease,
@@ -36,7 +37,7 @@ export const TRANZILA_SANDBOX_REQUIRED_ENV_VARS = [
 export const TRANZILA_FINANCE_CAPABILITIES: ProviderCapabilityMatrix = {
   hostedCheckoutMultiGuest: "native_api",
   singleVoucherAlignment: "native_api",
-  licensedFundsCustody: "external_legal_dependency",
+  licensedFundsCustody: "requires_vendor_confirmation",
   redemptionGatedRelease: "requires_vendor_confirmation",
   partialRedemptionPartialRelease: "requires_vendor_confirmation",
   configurableCommissionSplit: "native_api",
@@ -140,6 +141,7 @@ export function evaluateTranzilaFinanceSandboxStatus(
     requiredEnvVars: TRANZILA_SANDBOX_REQUIRED_ENV_VARS,
     missingEnvVars,
     capabilities: TRANZILA_FINANCE_CAPABILITIES,
+    vendorFundsConfirmation: UNCONFIRMED_VENDOR_FUNDS_CAPABILITIES,
     vendorBlockers: [...TRANZILA_FINANCE_VENDOR_BLOCKERS],
   };
 }

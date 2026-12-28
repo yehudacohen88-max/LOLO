@@ -787,6 +787,73 @@ describe("Requirement 7: Refunds, Late-Payment Approval Gate, Webhooks & Reconci
     assert.ok(codes.includes("missing_in_local"));
   });
 
+  it("never presents funds custody, redemption-gated release or partial transfers as confirmed before written vendor confirmation", () => {
+    const fundsCapabilities = [
+      "licensedFundsCustody",
+      "redemptionGatedRelease",
+      "partialRedemptionPartialRelease",
+    ] as const;
+    const confirmedLevels = new Set(["native_api", "approved", "confirmed"]);
+
+    const candidates = listSandboxPaymentCandidates({ ...TRANZILA_ENV, ...PAYME_ENV });
+    const adapterStatuses = [
+      createTranzilaFinanceSandboxAdapter({ env: TRANZILA_ENV }).getStatus(),
+      createPayMeSandboxAdapter({ env: PAYME_ENV }).getStatus(),
+    ];
+    const registry = buildProviderRegistry({
+      env: { PAYMENT_PROVIDER: "demo", ...TRANZILA_ENV, ...PAYME_ENV },
+      settings: {
+        notificationChannels: [],
+        vatRatePercent: null,
+        vatIncluded: null,
+        documentKind: null,
+        documentCurrency: null,
+        commissionPercent: null,
+        paymentTermsDays: null,
+        moneyRounding: null,
+      },
+    });
+    const readiness = registry.payments.sandboxCandidates ?? [];
+
+    for (const group of [candidates, adapterStatuses, readiness]) {
+      assert.equal(group.length, 2);
+      assert.deepEqual(
+        group.map((c) => c.id).sort(),
+        [PAYME_SANDBOX_ID, TRANZILA_SANDBOX_ID].sort(),
+      );
+      for (const candidate of group) {
+        for (const key of fundsCapabilities) {
+          const level: string = candidate.capabilities[key];
+          assert.equal(
+            confirmedLevels.has(level),
+            false,
+            candidate.id + ": " + key + " must not be presented as confirmed (" + level + ")",
+          );
+          assert.equal(level, "requires_vendor_confirmation", candidate.id + ": " + key);
+        }
+        assert.equal(candidate.vendorFundsConfirmation.writtenConfirmationReceived, false, candidate.id);
+        assert.equal(candidate.vendorFundsConfirmation.writtenConfirmationRef, null, candidate.id);
+        assert.equal(candidate.vendorFundsConfirmation.status, "requires_vendor_confirmation", candidate.id);
+        for (const key of fundsCapabilities) {
+          assert.equal(
+            candidate.vendorFundsConfirmation.capabilities[key],
+            "requires_vendor_confirmation",
+            candidate.id + ": " + key,
+          );
+        }
+      }
+    }
+
+    for (const adapter of [
+      createTranzilaFinanceSandboxAdapter({ env: TRANZILA_ENV }),
+      createPayMeSandboxAdapter({ env: PAYME_ENV }),
+    ]) {
+      for (const key of fundsCapabilities) {
+        assert.equal(adapter.capabilities[key], "requires_vendor_confirmation", adapter.id + ": " + key);
+      }
+    }
+  });
+
   it("exposes both sandbox candidates in provider registry without picking a winner or leaking secrets", () => {
     const candidates = listSandboxPaymentCandidates({ ...TRANZILA_ENV, ...PAYME_ENV });
     assert.equal(candidates.length, 2);
