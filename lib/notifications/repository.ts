@@ -1,3 +1,4 @@
+import { IDEMPOTENCY_LEDGER_RECIPIENT } from "@/lib/idempotency/supabase-store";
 import "server-only";
 import { orderMoneyFromRow } from "@/lib/payments/fee";
 import { getSupabaseServiceClient } from "@/lib/supabase/server";
@@ -245,6 +246,8 @@ export class SupabaseNotificationStore implements NotificationStore {
     let request = supabase
       .from("notification_messages")
       .select("*")
+      // Durable idempotency ledger rows share this table and are not send-log entries.
+      .neq("recipient", IDEMPOTENCY_LEDGER_RECIPIENT)
       .order("created_at", { ascending: false })
       .limit(query.limit);
     if (query.orderId) {

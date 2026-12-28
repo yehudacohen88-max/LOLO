@@ -77,6 +77,18 @@ export const LIVE_ADAPTERS: LiveAdapters = {
   settlements: [],
 };
 
+/**
+ * Sandbox connectors implemented for documents and notifications
+ * (lib/documents/providers, lib/notifications/connectors). They are
+ * deterministic and never call an external provider unless the explicit live
+ * flag and credentials are present. They are deliberately NOT live adapters:
+ * listing them here never makes a pillar live-ready.
+ */
+export const SANDBOX_CONNECTORS = {
+  messaging: ["resend", "sms-sandbox", "whatsapp-sandbox"],
+  invoicing: ["sandbox", "generic", "morning", "green-invoice", "icount"],
+} as const;
+
 export type ProviderRegistryEntry = {
   pillar: ProviderPillar;
   label: string;
@@ -182,6 +194,10 @@ function messagingEntry(input: ProviderRegistryInput): ProviderRegistryEntry {
       { label: "נבחרו ערוצי הודעות", ok: enabled.length > 0 },
       { label: "הוגדר ספק הודעות חי", ok: anyLive },
       { label: "קיים מימוש מחובר לספק הודעות חי", ok: implemented },
+      {
+        label: "מחברי Sandbox לאימייל, SMS ו-WhatsApp מוכנים — שליחה חיה חסומה",
+        ok: SANDBOX_CONNECTORS.messaging.length > 0,
+      },
     ],
     blockers,
   };
@@ -213,6 +229,10 @@ function invoicingEntry(input: ProviderRegistryInput): ProviderRegistryEntry {
       { label: "הגדרות מע״מ, סוג מסמך ומטבע הושלמו", ok: settingsReady },
       { label: "הוגדר ספק מסמכים חי", ok: named },
       { label: "קיים מימוש מחובר לספק חשבוניות חי", ok: implemented },
+      {
+        label: "מחבר Sandbox למסמכים (קבלה, חשבונית מס, זיכוי) מוכן — הפקה חיה חסומה",
+        ok: SANDBOX_CONNECTORS.invoicing.length > 0,
+      },
     ],
     blockers,
   };
