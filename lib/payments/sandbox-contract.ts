@@ -70,7 +70,7 @@ export type ProviderCapabilityMatrix = {
 };
 
 /**
- * Funds-holding / custody and merchant payout capabilities that must never be
+ * Funds-holding / custody and business fund-release capabilities that must never be
  * presented as confirmed or approved before written vendor confirmation.
  */
 export const VENDOR_CONFIRMATION_REQUIRED_CAPABILITIES = [
@@ -83,7 +83,7 @@ export type VendorConfirmationRequiredCapability =
   (typeof VENDOR_CONFIRMATION_REQUIRED_CAPABILITIES)[number];
 
 /**
- * Explicit written-confirmation status for custody and payout capabilities.
+ * Explicit written-confirmation status for custody and fund-release capabilities.
  * Both fields stay unconfirmed until the vendor confirms in writing; changing
  * them requires attaching the written confirmation reference.
  */
