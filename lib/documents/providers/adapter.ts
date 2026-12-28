@@ -14,11 +14,12 @@ import {
   type IssueCommercialDocumentInput,
 } from "./contract";
 import {
+  claimOrReplay,
   fingerprintOf,
   ledgerKey,
-  replayOrNull,
+  resolveDocumentLedger,
+  toDocumentError,
   type CommercialDocumentLedger,
-  MemoryCommercialDocumentLedger,
 } from "./ledger";
 import type { DocumentVendorMapper, MappedDocumentRequest } from "./mappers";
 
@@ -40,8 +41,6 @@ function clean(value: string | null | undefined) {
   return trimmed ? trimmed : null;
 }
 
-type CancelMarker = { fingerprint: string };
-
 /**
  * One adapter implementation shared by the sandbox and the HTTP transport.
  * Sandbox mode is deterministic and never opens a socket. Live mode is only
@@ -52,9 +51,9 @@ export class MappedCommercialDocumentAdapter implements CommercialDocumentAdapte
   readonly name: string;
   readonly sandbox: boolean;
   private readonly mapper: DocumentVendorMapper;
-  private readonly ledger: CommercialDocumentLedger;
+  private readonly ledger: CommercialDocumentLedger | undefined;
+  private ledgerPromise: Promise<CommercialDocumentLedger> | null = null;
   private readonly transport: AdapterTransport;
-  private readonly cancellations = new Map<string, CancelMarker>();
   networkCalls = 0;
 
   constructor(input: {
@@ -65,9 +64,43 @@ export class MappedCommercialDocumentAdapter implements CommercialDocumentAdapte
   }) {
     this.name = input.name;
     this.mapper = input.mapper;
-    this.ledger = input.ledger ?? new MemoryCommercialDocumentLedger();
+    this.ledger = input.ledger;
     this.transport = input.transport;
     this.sandbox = input.transport.mode === "sandbox";
+  }
+
+  /**
+   * The ledger is resolved lazily so construction stays synchronous. Without an
+   * explicit ledger the durable default is used (Supabase-backed when
+   * configured); in a server / production runtime without durable storage the
+   * operation fails closed instead of using process memory.
+   */
+  private ledgerRef(): Promise<CommercialDocumentLedger> {
+    if (!this.ledgerPromise) {
+      this.ledgerPromise = resolveDocumentLedger(this.ledger).catch((error) => {
+        this.ledgerPromise = null;
+        throw error;
+      });
+    }
+    return this.ledgerPromise;
+  }
+
+  private async settle(
+    ledger: CommercialDocumentLedger,
+    key: string,
+    fingerprint: string,
+    outcome: "complete" | "fail",
+    record?: unknown,
+  ) {
+    try {
+      if (outcome === "complete") {
+        await ledger.complete(key, fingerprint, record);
+      } else {
+        await ledger.fail(key, fingerprint);
+      }
+    } catch (error) {
+      throw toDocumentError(error);
+    }
   }
 
   private async deliver(
@@ -129,11 +162,14 @@ export class MappedCommercialDocumentAdapter implements CommercialDocumentAdapte
       link: input.link,
     });
     const rowKey = ledgerKey(this.name, "issue", key);
-    const replay = await replayOrNull(this.ledger, rowKey, fingerprint);
-    if (replay) {
-      return replay;
+    const ledger = await this.ledgerRef();
+    const claim = await claimOrReplay<CommercialDocumentRecord>(ledger, rowKey, fingerprint);
+    if (claim.kind === "replay") {
+      return claim.record;
     }
-    const delivered = await this.deliver("issue", {
+    let delivered;
+    try {
+      delivered = await this.deliver("issue", {
       kind: input.kind,
       amounts,
       settings,
@@ -144,7 +180,11 @@ export class MappedCommercialDocumentAdapter implements CommercialDocumentAdapte
       idempotencyKey: key,
       link: input.link,
       relatedExternalId: null,
-    });
+      });
+    } catch (error) {
+      await this.settle(ledger, rowKey, fingerprint, "fail");
+      throw error;
+    }
     const record: CommercialDocumentRecord = {
       provider: this.name,
       kind: input.kind,
@@ -161,7 +201,7 @@ export class MappedCommercialDocumentAdapter implements CommercialDocumentAdapte
       relatedExternalId: null,
       sandbox: this.sandbox,
     };
-    await this.ledger.put(rowKey, fingerprint, record);
+    await this.settle(ledger, rowKey, fingerprint, "complete", record);
     return record;
   }
 
@@ -187,12 +227,15 @@ export class MappedCommercialDocumentAdapter implements CommercialDocumentAdapte
       currency: settings.currency,
     });
     const rowKey = ledgerKey(this.name, "credit", key);
-    const replay = await replayOrNull(this.ledger, rowKey, fingerprint);
-    if (replay) {
-      return replay;
+    const ledger = await this.ledgerRef();
+    const claim = await claimOrReplay<CommercialDocumentRecord>(ledger, rowKey, fingerprint);
+    if (claim.kind === "replay") {
+      return claim.record;
     }
     const link = input.original.link ?? null;
-    const delivered = await this.deliver("credit", {
+    let delivered;
+    try {
+      delivered = await this.deliver("credit", {
       kind: "credit_note",
       amounts,
       settings,
@@ -203,7 +246,11 @@ export class MappedCommercialDocumentAdapter implements CommercialDocumentAdapte
       idempotencyKey: key,
       link,
       relatedExternalId: input.original.externalId,
-    });
+      });
+    } catch (error) {
+      await this.settle(ledger, rowKey, fingerprint, "fail");
+      throw error;
+    }
     const record: CommercialDocumentRecord = {
       provider: this.name,
       kind: "credit_note",
@@ -220,10 +267,17 @@ export class MappedCommercialDocumentAdapter implements CommercialDocumentAdapte
       relatedExternalId: input.original.externalId,
       sandbox: this.sandbox,
     };
-    await this.ledger.put(rowKey, fingerprint, record);
+    await this.settle(ledger, rowKey, fingerprint, "complete", record);
     return record;
   }
 
+  /**
+   * Sandbox: deterministic local cancellation, no network.
+   * Live: sends a real cancel request to the provider and returns success ONLY
+   * when the provider HTTP response explicitly confirms the cancellation with a
+   * provider cancellation id. A provider rejection, a non-confirming response,
+   * or a vendor without a confirmed live cancel endpoint fails closed.
+   */
   async cancel(input: CancelCommercialDocumentInput): Promise<CancelCommercialDocumentResult> {
     const key = assertIdempotencyKey(input.idempotencyKey);
     const originalId = clean(input.original.externalId);
@@ -232,22 +286,106 @@ export class MappedCommercialDocumentAdapter implements CommercialDocumentAdapte
     }
     const fingerprint = fingerprintOf({ original: originalId });
     const rowKey = ledgerKey(this.name, "cancel", key);
-    const existing = this.cancellations.get(rowKey);
-    if (existing && existing.fingerprint !== fingerprint) {
+    const ledger = await this.ledgerRef();
+    const claim = await claimOrReplay<CancelCommercialDocumentResult>(ledger, rowKey, fingerprint);
+    if (claim.kind === "replay") {
+      return claim.record;
+    }
+
+    let result: CancelCommercialDocumentResult;
+    try {
+      if (this.transport.mode === "sandbox") {
+        result = {
+          provider: this.name,
+          externalId: originalId,
+          status: "cancelled",
+          creditNote: null,
+          sandbox: true,
+        };
+      } else {
+        result = await this.cancelLive({
+          externalId: originalId,
+          documentNumber: input.original.documentNumber,
+          kind: input.original.kind,
+          reason: input.reason,
+          idempotencyKey: key,
+        });
+      }
+    } catch (error) {
+      await this.settle(ledger, rowKey, fingerprint, "fail");
+      throw error;
+    }
+    await this.settle(ledger, rowKey, fingerprint, "complete", result);
+    return result;
+  }
+
+  private async cancelLive(request: {
+    externalId: string;
+    documentNumber: string;
+    kind: CancelCommercialDocumentInput["original"]["kind"];
+    reason: string;
+    idempotencyKey: string;
+  }): Promise<CancelCommercialDocumentResult> {
+    const mapping = this.mapper.liveCancel;
+    if (!mapping) {
       throw new CommercialDocumentError(
-        "idempotency_conflict",
-        "מפתח מניעת הכפילות כבר שימש לביטול מסמך אחר.",
+        "document_live_cancel_unsupported",
+        `לספק המסמכים ${this.name} אין נקודת ביטול חיה מאושרת. המסמך לא סומן כמבוטל.`,
       );
     }
-    if (!existing) {
-      this.cancellations.set(rowKey, { fingerprint });
+    const fetchImpl = this.transport.fetchImpl ?? (globalThis.fetch as unknown as FetchLike);
+    if (!this.transport.baseUrl || !this.transport.apiKey || !fetchImpl) {
+      throw new CommercialDocumentError(
+        "document_provider_not_configured",
+        "ספק המסמכים אינו מוגדר. המסמך לא בוטל.",
+      );
+    }
+    const url = mapping.path
+      ? `${this.transport.baseUrl.replace(/\/+$/, "")}/${mapping.path.replace(/^\/+/, "")}`
+      : this.transport.baseUrl;
+    this.networkCalls += 1;
+    let response: { ok: boolean; status: number; json(): Promise<unknown> };
+    try {
+      response = await fetchImpl(url, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${this.transport.apiKey}`,
+          "idempotency-key": request.idempotencyKey,
+        },
+        body: JSON.stringify(mapping.mapRequest(request)),
+      });
+    } catch {
+      throw new CommercialDocumentError(
+        "document_provider_failed",
+        "לא התקבל אישור מספק המסמכים לביטול. המסמך לא סומן כמבוטל.",
+      );
+    }
+    if (!response.ok) {
+      throw new CommercialDocumentError(
+        "document_cancel_rejected",
+        `ספק המסמכים דחה את הביטול (${response.status}). המסמך לא סומן כמבוטל.`,
+      );
+    }
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch {
+      body = null;
+    }
+    const confirmation = mapping.mapConfirmation(body, request);
+    if (!confirmation.confirmed || !confirmation.cancellationId) {
+      throw new CommercialDocumentError(
+        "document_cancel_not_confirmed",
+        "ספק המסמכים לא אישר את הביטול. המסמך לא סומן כמבוטל.",
+      );
     }
     return {
       provider: this.name,
-      externalId: originalId,
+      externalId: request.externalId,
       status: "cancelled",
       creditNote: null,
-      sandbox: this.sandbox,
+      sandbox: false,
     };
   }
 }

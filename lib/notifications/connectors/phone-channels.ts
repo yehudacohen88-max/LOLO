@@ -8,6 +8,18 @@ import {
 import { normalizeIsraeliPhone } from "./phone";
 import { renderConnectorTemplate, type ConnectorTemplateId } from "./templates";
 import type { FetchLike } from "./email";
+import {
+  claimNotification,
+  completeNotification,
+  failNotification,
+  notificationLedgerKey,
+} from "./idempotency";
+import {
+  IdempotencyStoreError,
+  assertStoreAllowed,
+  resolveDefaultIdempotencyStore,
+  type IdempotencyStore,
+} from "@/lib/idempotency/store";
 
 /**
  * Provider-agnostic Israeli SMS and WhatsApp Business Cloud sandbox adapter.
@@ -54,13 +66,42 @@ function providerName(channel: PhoneChannel, env: EnvLike) {
 export class PhoneChannelSandboxAdapter {
   readonly recorded: RecordedPhoneMessage[] = [];
   networkCalls = 0;
-  private readonly results = new Map<string, PhoneSendResult>();
   private readonly env: EnvLike;
   private readonly fetchImpl: FetchLike | undefined;
+  private readonly idempotency: IdempotencyStore | undefined;
+  private storePromise: Promise<IdempotencyStore> | null = null;
 
-  constructor(env: EnvLike = process.env, fetchImpl?: FetchLike) {
+  constructor(
+    env: EnvLike = process.env,
+    fetchImpl?: FetchLike,
+    options: { idempotencyStore?: IdempotencyStore } = {},
+  ) {
     this.env = env;
     this.fetchImpl = fetchImpl;
+    this.idempotency = options.idempotencyStore;
+  }
+
+  /** Durable idempotency store, resolved lazily; fails closed in a server runtime without durable storage. */
+  private store(): Promise<IdempotencyStore> {
+    if (!this.storePromise) {
+      this.storePromise = (async () => {
+        try {
+          if (this.idempotency) {
+            return assertStoreAllowed(this.idempotency);
+          }
+          return await resolveDefaultIdempotencyStore();
+        } catch (error) {
+          if (error instanceof IdempotencyStoreError) {
+            throw new MessagingConnectorError(error.code, error.message);
+          }
+          throw error;
+        }
+      })().catch((error) => {
+        this.storePromise = null;
+        throw error;
+      });
+    }
+    return this.storePromise;
   }
 
   private credentialsPresent(channel: PhoneChannel) {
@@ -88,21 +129,25 @@ export class PhoneChannelSandboxAdapter {
     if (key.length < 8) {
       throw new MessagingConnectorError("idempotency_key_invalid", "מפתח מניעת כפילות חסר.");
     }
+    const live = this.liveReady(input.channel);
+    if (!live && liveMessagingEnabled(this.env)) {
+      throw new MessagingConnectorError(
+        "phone_provider_not_configured",
+        "שליחה חיה הופעלה אך חסרים פרטי החיבור לספק. לא נשלחה הודעה.",
+      );
+    }
     const resultKey = `${input.channel}|${key}`;
-    const previous = this.results.get(resultKey);
-    if (previous) {
-      return { ...previous, idempotent: true };
+    const store = await this.store();
+    const rowKey = notificationLedgerKey(input.channel, key);
+    const fingerprint = JSON.stringify({ to, templateId: input.templateId });
+    const claim = await claimNotification<PhoneSendResult>(store, rowKey, fingerprint);
+    if (!claim.claimed) {
+      return claim.result;
     }
     const body = renderConnectorTemplate(input.templateId, input.variables).text;
     const provider = providerName(input.channel, this.env) || "sandbox";
 
-    if (!this.liveReady(input.channel)) {
-      if (liveMessagingEnabled(this.env)) {
-        throw new MessagingConnectorError(
-          "phone_provider_not_configured",
-          "שליחה חיה הופעלה אך חסרים פרטי החיבור לספק. לא נשלחה הודעה.",
-        );
-      }
+    if (!live) {
       this.recorded.push({ channel: input.channel, to, body, templateId: input.templateId, idempotencyKey: key });
       const digest = createHash("sha256").update(resultKey).digest("hex").slice(0, 20);
       const result: PhoneSendResult = {
@@ -113,10 +158,28 @@ export class PhoneChannelSandboxAdapter {
         status: "sent_sandbox",
         idempotent: false,
       };
-      this.results.set(resultKey, result);
+      await completeNotification(store, rowKey, fingerprint, result);
       return result;
     }
 
+    let result: PhoneSendResult;
+    try {
+      result = await this.sendLive(input, key, to, body, provider);
+    } catch (error) {
+      await failNotification(store, rowKey, fingerprint);
+      throw error;
+    }
+    await completeNotification(store, rowKey, fingerprint, result);
+    return result;
+  }
+
+  private async sendLive(
+    input: PhoneSendInput,
+    key: string,
+    to: string,
+    body: string,
+    provider: string,
+  ): Promise<PhoneSendResult> {
     const fetchImpl = this.fetchImpl ?? (globalThis.fetch as unknown as FetchLike);
     this.networkCalls += 1;
     let url: string;
@@ -160,7 +223,7 @@ export class PhoneChannelSandboxAdapter {
     if (!id) {
       throw new MessagingConnectorError("phone_provider_response_invalid", "ספק ההודעות לא החזיר מזהה.");
     }
-    const result: PhoneSendResult = {
+    return {
       provider,
       channel: input.channel,
       to,
@@ -168,8 +231,6 @@ export class PhoneChannelSandboxAdapter {
       status: "sent",
       idempotent: false,
     };
-    this.results.set(resultKey, result);
-    return result;
   }
 }
 

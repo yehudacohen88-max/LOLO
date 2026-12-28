@@ -34,10 +34,39 @@ export type MappedDocumentResponse = {
   pdfUrl: string | null;
 };
 
+export type MappedCancelRequest = {
+  externalId: string;
+  documentNumber: string;
+  kind: CommercialDocumentKind;
+  reason: string;
+  idempotencyKey: string;
+};
+
+export type MappedCancelConfirmation = {
+  /** True only when the provider response explicitly confirms the cancellation. */
+  confirmed: boolean;
+  /** Provider-issued cancellation identifier (or the provider id of the cancelled document). */
+  cancellationId: string | null;
+  providerStatus: string | null;
+};
+
+/**
+ * Live cancellation contract. Present only for a vendor whose live cancel
+ * endpoint and confirmation shape are defined. When absent, a live cancel
+ * fails closed instead of reporting a simulated success.
+ */
+export type LiveCancelMapping = {
+  /** Path appended to the provider base URL. Empty string posts to the base URL. */
+  path: string;
+  mapRequest(request: MappedCancelRequest): Record<string, unknown>;
+  mapConfirmation(response: unknown, request: MappedCancelRequest): MappedCancelConfirmation;
+};
+
 export interface DocumentVendorMapper {
   readonly vendor: string;
   mapIssueRequest(request: MappedDocumentRequest): Record<string, unknown>;
   mapResponse(response: unknown): MappedDocumentResponse;
+  readonly liveCancel?: LiveCancelMapping;
 }
 
 function text(value: unknown) {
@@ -144,8 +173,43 @@ export const icountMapper: DocumentVendorMapper = {
 };
 
 /** Generic REST / webhook shape for any other Israeli invoicing provider. */
+/**
+ * Generic REST cancel contract (LOLO-defined, for a provider integrated through
+ * the generic mapper): POST { action: "cancel", externalId, ... } and the
+ * provider must answer with status "cancelled" (or cancelled: true) plus a
+ * cancellationId. Morning / Green Invoice and iCount have no confirmed live
+ * cancel endpoint in this package, so they intentionally omit liveCancel.
+ */
+export const genericLiveCancel: LiveCancelMapping = {
+  path: "",
+  mapRequest(request) {
+    return {
+      action: "cancel",
+      externalId: request.externalId,
+      documentNumber: request.documentNumber,
+      documentKind: request.kind,
+      reason: request.reason,
+      idempotencyKey: request.idempotencyKey,
+    };
+  },
+  mapConfirmation(response, request) {
+    const row = (response ?? {}) as Record<string, unknown>;
+    const status = text(row.status).toLowerCase();
+    const explicit = status === "cancelled" || status === "canceled" || row.cancelled === true;
+    const cancellationId = text(row.cancellationId) || text(row.cancellation_id) || null;
+    const echoed = text(row.externalId) || text(row.id);
+    const sameDocument = !echoed || echoed === request.externalId;
+    return {
+      confirmed: explicit && sameDocument && Boolean(cancellationId),
+      cancellationId,
+      providerStatus: status || (row.cancelled === true ? "cancelled" : null),
+    };
+  },
+};
+
 export const genericMapper: DocumentVendorMapper = {
   vendor: "generic",
+  liveCancel: genericLiveCancel,
   mapIssueRequest(request) {
     return {
       documentKind: request.kind,

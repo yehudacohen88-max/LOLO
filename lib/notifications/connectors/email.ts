@@ -6,6 +6,18 @@ import {
   type EnvLike,
 } from "./guard";
 import { renderConnectorTemplate, type ConnectorTemplateId } from "./templates";
+import {
+  claimNotification,
+  completeNotification,
+  failNotification,
+  notificationLedgerKey,
+} from "./idempotency";
+import {
+  IdempotencyStoreError,
+  assertStoreAllowed,
+  resolveDefaultIdempotencyStore,
+  type IdempotencyStore,
+} from "@/lib/idempotency/store";
 
 /**
  * Resend-ready email adapter.
@@ -56,13 +68,46 @@ export class ResendEmailAdapter {
   readonly name = "resend";
   readonly recorded: RecordedEmail[] = [];
   networkCalls = 0;
-  private readonly results = new Map<string, EmailSendResult>();
   private readonly env: EnvLike;
   private readonly fetchImpl: FetchLike | undefined;
+  private readonly idempotency: IdempotencyStore | undefined;
+  private storePromise: Promise<IdempotencyStore> | null = null;
 
-  constructor(env: EnvLike = process.env, fetchImpl?: FetchLike) {
+  constructor(
+    env: EnvLike = process.env,
+    fetchImpl?: FetchLike,
+    options: { idempotencyStore?: IdempotencyStore } = {},
+  ) {
     this.env = env;
     this.fetchImpl = fetchImpl;
+    this.idempotency = options.idempotencyStore;
+  }
+
+  /**
+   * Durable idempotency store, resolved lazily. Replays are recognised after a
+   * server restart; in a server / production runtime without durable storage
+   * the send fails closed instead of using process memory.
+   */
+  private store(): Promise<IdempotencyStore> {
+    if (!this.storePromise) {
+      this.storePromise = (async () => {
+        try {
+          if (this.idempotency) {
+            return assertStoreAllowed(this.idempotency);
+          }
+          return await resolveDefaultIdempotencyStore();
+        } catch (error) {
+          if (error instanceof IdempotencyStoreError) {
+            throw new MessagingConnectorError(error.code, error.message);
+          }
+          throw error;
+        }
+      })().catch((error) => {
+        this.storePromise = null;
+        throw error;
+      });
+    }
+    return this.storePromise;
   }
 
   get sandbox() {
@@ -87,19 +132,23 @@ export class ResendEmailAdapter {
     if (key.length < 8) {
       throw new MessagingConnectorError("idempotency_key_invalid", "מפתח מניעת כפילות חסר.");
     }
-    const previous = this.results.get(key);
-    if (previous) {
-      return { ...previous, idempotent: true };
+    const live = this.liveReady();
+    if (!live && liveMessagingEnabled(this.env)) {
+      throw new MessagingConnectorError(
+        "email_provider_not_configured",
+        "שליחת אימייל חיה הופעלה אך חסרים פרטי החיבור לספק. לא נשלח אימייל.",
+      );
+    }
+    const store = await this.store();
+    const rowKey = notificationLedgerKey("email", key);
+    const fingerprint = JSON.stringify({ to, templateId: input.templateId });
+    const claim = await claimNotification<EmailSendResult>(store, rowKey, fingerprint);
+    if (!claim.claimed) {
+      return claim.result;
     }
     const rendered = renderConnectorTemplate(input.templateId, input.variables);
 
-    if (!this.liveReady()) {
-      if (liveMessagingEnabled(this.env)) {
-        throw new MessagingConnectorError(
-          "email_provider_not_configured",
-          "שליחת אימייל חיה הופעלה אך חסרים פרטי החיבור לספק. לא נשלח אימייל.",
-        );
-      }
+    if (!live) {
       this.recorded.push({
         to,
         subject: rendered.subject,
@@ -115,42 +164,48 @@ export class ResendEmailAdapter {
         status: "sent_sandbox",
         idempotent: false,
       };
-      this.results.set(key, result);
+      await completeNotification(store, rowKey, fingerprint, result);
       return result;
     }
 
-    const fetchImpl = this.fetchImpl ?? (globalThis.fetch as unknown as FetchLike);
-    this.networkCalls += 1;
-    const response = await fetchImpl(RESEND_ENDPOINT, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${(this.env.RESEND_API_KEY ?? "").trim()}`,
-        "idempotency-key": key,
-      },
-      body: JSON.stringify({
-        from: (this.env.NOTIFICATION_EMAIL_FROM ?? "").trim(),
-        to: [to],
-        subject: rendered.subject,
-        html: rendered.html,
-        text: rendered.text,
-      }),
-    });
-    if (!response.ok) {
-      throw new MessagingConnectorError("email_provider_failed", `ספק האימייל החזיר שגיאה (${response.status}).`);
+    let result: EmailSendResult;
+    try {
+      const fetchImpl = this.fetchImpl ?? (globalThis.fetch as unknown as FetchLike);
+      this.networkCalls += 1;
+      const response = await fetchImpl(RESEND_ENDPOINT, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${(this.env.RESEND_API_KEY ?? "").trim()}`,
+          "idempotency-key": key,
+        },
+        body: JSON.stringify({
+          from: (this.env.NOTIFICATION_EMAIL_FROM ?? "").trim(),
+          to: [to],
+          subject: rendered.subject,
+          html: rendered.html,
+          text: rendered.text,
+        }),
+      });
+      if (!response.ok) {
+        throw new MessagingConnectorError("email_provider_failed", `ספק האימייל החזיר שגיאה (${response.status}).`);
+      }
+      const body = (await response.json()) as { id?: unknown };
+      const id = typeof body?.id === "string" ? body.id : "";
+      if (!id) {
+        throw new MessagingConnectorError("email_provider_response_invalid", "ספק האימייל לא החזיר מזהה.");
+      }
+      result = {
+        provider: this.name,
+        providerMessageId: id,
+        status: "sent",
+        idempotent: false,
+      };
+    } catch (error) {
+      await failNotification(store, rowKey, fingerprint);
+      throw error;
     }
-    const body = (await response.json()) as { id?: unknown };
-    const id = typeof body?.id === "string" ? body.id : "";
-    if (!id) {
-      throw new MessagingConnectorError("email_provider_response_invalid", "ספק האימייל לא החזיר מזהה.");
-    }
-    const result: EmailSendResult = {
-      provider: this.name,
-      providerMessageId: id,
-      status: "sent",
-      idempotent: false,
-    };
-    this.results.set(key, result);
+    await completeNotification(store, rowKey, fingerprint, result);
     return result;
   }
 }

@@ -647,3 +647,356 @@ describe("GET /api/admin/reports/commercial-reconciliation", () => {
     assert.equal((await res.text()).includes("DUMMY"), false);
   });
 });
+
+// ---------------------------------------------------------------------------
+// PR #53 pre-merge fixes: live cancel requires provider confirmation, and
+// duplicate prevention survives a server restart.
+// ---------------------------------------------------------------------------
+
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { FileIdempotencyStore, MemoryIdempotencyStore } from "../lib/idempotency/store";
+import {
+  IDEMPOTENCY_LEDGER_RECIPIENT,
+  SupabaseIdempotencyStore,
+  type LedgerTableClient,
+} from "../lib/idempotency/supabase-store";
+import { StoreCommercialDocumentLedger } from "../lib/documents/providers/ledger";
+
+type FakeResponse = { ok: boolean; status: number; body: unknown };
+
+function scriptedFetch(responses: FakeResponse[]) {
+  const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+  const impl = async (url: string, init: { body: string }) => {
+    calls.push({ url, body: JSON.parse(init.body) as Record<string, unknown> });
+    const next = responses.shift() ?? { ok: true, status: 200, body: {} };
+    return { ok: next.ok, status: next.status, json: async () => next.body };
+  };
+  return { calls, impl };
+}
+
+function liveAdapter(
+  vendor: "generic" | "morning" | "icount",
+  mapper: typeof genericMapper,
+  fetchImpl: (url: string, init: { method: string; headers: Record<string, string>; body: string }) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>,
+  ledger = new MemoryCommercialDocumentLedger() as StoreCommercialDocumentLedger,
+) {
+  return new MappedCommercialDocumentAdapter({
+    name: vendor,
+    mapper,
+    ledger,
+    transport: { mode: "live", baseUrl: "https://documents.example.test/api", apiKey: "DUMMY", fetchImpl },
+  });
+}
+
+const ORIGINAL = { externalId: "ext-live-1", documentNumber: "1001", kind: "receipt" as const };
+
+describe("live document cancellation requires real provider confirmation", () => {
+  it("succeeds only when the provider HTTP response confirms the cancellation", async () => {
+    const spy = scriptedFetch([{ ok: true, status: 200, body: { status: "cancelled", cancellationId: "cnl-77", externalId: "ext-live-1" } }]);
+    const adapter = liveAdapter("generic", genericMapper, spy.impl);
+    const result = await adapter.cancel({ idempotencyKey: "cancel:live:0001", original: ORIGINAL, reason: "טעות" });
+    assert.equal(result.status, "cancelled");
+    assert.equal(result.sandbox, false);
+    assert.equal(spy.calls.length, 1, "live cancel must call the provider");
+    assert.equal(spy.calls[0].body.action, "cancel");
+    assert.equal(spy.calls[0].body.externalId, "ext-live-1");
+    assert.equal(adapter.networkCalls, 1);
+    const replay = await adapter.cancel({ idempotencyKey: "cancel:live:0001", original: ORIGINAL, reason: "טעות" });
+    assert.deepEqual(replay, result);
+    assert.equal(spy.calls.length, 1, "replay does not call the provider again");
+  });
+
+  it("fails closed when the provider rejects the cancellation", async () => {
+    const spy = scriptedFetch([{ ok: false, status: 422, body: { error: "cannot cancel" } }]);
+    const adapter = liveAdapter("generic", genericMapper, spy.impl);
+    await assert.rejects(
+      adapter.cancel({ idempotencyKey: "cancel:live:0002", original: ORIGINAL, reason: "x" }),
+      (e: unknown) => e instanceof CommercialDocumentError && e.code === "document_cancel_rejected",
+    );
+    assert.equal(spy.calls.length, 1);
+  });
+
+  it("fails closed when the provider response does not confirm cancellation", async () => {
+    for (const body of [
+      {},
+      { ok: true },
+      { status: "issued", cancellationId: "cnl-1" },
+      { status: "cancelled" },
+      { status: "cancelled", cancellationId: "cnl-2", externalId: "some-other-doc" },
+    ]) {
+      const spy = scriptedFetch([{ ok: true, status: 200, body }]);
+      const adapter = liveAdapter("generic", genericMapper, spy.impl);
+      await assert.rejects(
+        adapter.cancel({ idempotencyKey: "cancel:live:0003", original: ORIGINAL, reason: "x" }),
+        (e: unknown) => e instanceof CommercialDocumentError && e.code === "document_cancel_not_confirmed",
+        JSON.stringify(body),
+      );
+    }
+  });
+
+  it("fails closed without a provider call when the vendor has no confirmed live cancel endpoint", async () => {
+    for (const [vendor, mapper] of [["morning", morningMapper], ["icount", icountMapper]] as const) {
+      const spy = scriptedFetch([]);
+      const adapter = liveAdapter(vendor, mapper, spy.impl);
+      await assert.rejects(
+        adapter.cancel({ idempotencyKey: "cancel:live:0004", original: ORIGINAL, reason: "x" }),
+        (e: unknown) => e instanceof CommercialDocumentError && e.code === "document_live_cancel_unsupported",
+      );
+      assert.equal(spy.calls.length, 0);
+      assert.equal(adapter.networkCalls, 0);
+    }
+  });
+
+  it("sandbox cancellation stays local and never calls the network", async () => {
+    const spy = scriptedFetch([]);
+    const adapter = new MappedCommercialDocumentAdapter({
+      name: "generic",
+      mapper: genericMapper,
+      ledger: new MemoryCommercialDocumentLedger(),
+      transport: { mode: "sandbox", fetchImpl: spy.impl },
+    });
+    const result = await adapter.cancel({ idempotencyKey: "cancel:sbx:0001", original: ORIGINAL, reason: "x" });
+    assert.equal(result.sandbox, true);
+    assert.equal(result.status, "cancelled");
+    assert.equal(spy.calls.length, 0);
+  });
+});
+
+/** In-memory stand-in for public.notification_messages enforcing the real unique key. */
+function fakeLedgerTable() {
+  const rows: Array<Record<string, unknown>> = [];
+  let seq = 0;
+  const matches = (row: Record<string, unknown>, filters: Array<[string, string]>) =>
+    filters.every(([c, v]) => row[c] === v);
+  const client = {
+    from() {
+      return {
+        insert(row: Record<string, unknown>) {
+          return {
+            async select() {
+              const dup = rows.some(
+                (r) =>
+                  r.event_type === row.event_type &&
+                  r.entity_id === row.entity_id &&
+                  r.recipient === row.recipient &&
+                  r.channel === row.channel,
+              );
+              if (dup) return { data: null, error: { code: "23505" } };
+              if (row.recipient !== IDEMPOTENCY_LEDGER_RECIPIENT) return { data: null, error: { code: "bad_recipient" } };
+              seq += 1;
+              rows.push({ id: String(seq), ...row });
+              return { data: [{ id: String(seq) }], error: null };
+            },
+          };
+        },
+        select() {
+          return filterChain([], false, null);
+        },
+        update(patch: Record<string, unknown>) {
+          return filterChain([], true, patch);
+        },
+      };
+    },
+  };
+  function filterChain(filters: Array<[string, string]>, isUpdate: boolean, patch: Record<string, unknown> | null) {
+    const chain = {
+      eq(column: string, value: string) {
+        return filterChain([...filters, [column, value]], isUpdate, patch);
+      },
+      select() {
+        return chain;
+      },
+      then(resolve: (v: { data: unknown; error: null }) => unknown) {
+        const hit = rows.filter((r) => matches(r, filters));
+        if (isUpdate && patch) {
+          for (const r of hit) Object.assign(r, patch);
+        }
+        return Promise.resolve({ data: hit.map((r) => ({ ...r })), error: null }).then(resolve);
+      },
+    };
+    return chain;
+  }
+  return { client: client as unknown as LedgerTableClient, rows };
+}
+
+describe("duplicate prevention survives a server restart", () => {
+  const issueInput = {
+    kind: "receipt" as const,
+    purpose: "guest_payment_receipt" as const,
+    idempotencyKey: "order:restart:receipt",
+    amount: 150,
+    description: "השתתפות",
+    customer: { name: "אורח" },
+    link: { referenceType: "order" as const, referenceId: "restart" },
+    settings: SETTINGS,
+  };
+
+  it("document issue replayed after restart returns the original result with no second provider call (file store)", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "lolo-idem-"));
+    const file = path.join(dir, "ledger.json");
+    const spy = scriptedFetch([{ ok: true, status: 200, body: { externalId: "ext-r1", documentNumber: "5001" } }]);
+    const before = liveAdapter("generic", genericMapper, spy.impl, new StoreCommercialDocumentLedger(new FileIdempotencyStore(file)));
+    const first = await before.issue(issueInput);
+    assert.equal(spy.calls.length, 1);
+
+    // Simulated restart: brand-new store, ledger and adapter instances.
+    const after = liveAdapter("generic", genericMapper, spy.impl, new StoreCommercialDocumentLedger(new FileIdempotencyStore(file)));
+    const replay = await after.issue(issueInput);
+    assert.deepEqual(replay, first);
+    assert.equal(spy.calls.length, 1, "no duplicate provider call after restart");
+    await assert.rejects(
+      after.issue({ ...issueInput, amount: 151 }),
+      (e: unknown) => e instanceof CommercialDocumentError && e.code === "idempotency_conflict",
+    );
+    assert.equal(spy.calls.length, 1);
+  });
+
+  it("document issue replayed after restart is deduplicated by the Supabase-backed store", async () => {
+    const table = fakeLedgerTable();
+    const spy = scriptedFetch([{ ok: true, status: 200, body: { externalId: "ext-r2", documentNumber: "5002" } }]);
+    const before = liveAdapter("generic", genericMapper, spy.impl, new StoreCommercialDocumentLedger(new SupabaseIdempotencyStore(table.client)));
+    const first = await before.issue({ ...issueInput, idempotencyKey: "order:restart:sb" });
+    const after = liveAdapter("generic", genericMapper, spy.impl, new StoreCommercialDocumentLedger(new SupabaseIdempotencyStore(table.client)));
+    const replay = await after.issue({ ...issueInput, idempotencyKey: "order:restart:sb" });
+    assert.deepEqual(replay, first);
+    assert.equal(spy.calls.length, 1);
+    assert.equal(table.rows.length, 1);
+    assert.equal(table.rows[0].recipient, IDEMPOTENCY_LEDGER_RECIPIENT);
+    assert.equal(table.rows[0].status, "sent_simulated");
+  });
+
+  it("a claim left pending by a crash is not re-sent after restart", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "lolo-idem-"));
+    const file = path.join(dir, "ledger.json");
+    const store = new FileIdempotencyStore(file);
+    await store.claim("generic|issue|order:crash:receipt", JSON.stringify({
+      kind: "receipt",
+      amount: 150,
+      currency: "ILS",
+      link: issueInput.link,
+    }));
+    const spy = scriptedFetch([]);
+    const after = liveAdapter("generic", genericMapper, spy.impl, new StoreCommercialDocumentLedger(new FileIdempotencyStore(file)));
+    await assert.rejects(
+      after.issue({ ...issueInput, idempotencyKey: "order:crash:receipt" }),
+      (e: unknown) => e instanceof CommercialDocumentError && e.code === "idempotency_in_progress",
+    );
+    assert.equal(spy.calls.length, 0);
+  });
+
+  it("live cancellation replayed after restart returns the confirmed result without a second provider call", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "lolo-idem-"));
+    const file = path.join(dir, "ledger.json");
+    const spy = scriptedFetch([{ ok: true, status: 200, body: { cancelled: true, cancellationId: "cnl-r" } }]);
+    const before = liveAdapter("generic", genericMapper, spy.impl, new StoreCommercialDocumentLedger(new FileIdempotencyStore(file)));
+    const first = await before.cancel({ idempotencyKey: "cancel:restart:01", original: ORIGINAL, reason: "x" });
+    const after = liveAdapter("generic", genericMapper, spy.impl, new StoreCommercialDocumentLedger(new FileIdempotencyStore(file)));
+    const replay = await after.cancel({ idempotencyKey: "cancel:restart:01", original: ORIGINAL, reason: "x" });
+    assert.deepEqual(replay, first);
+    assert.equal(spy.calls.length, 1);
+  });
+
+  it("email and SMS sends replayed after restart return the original result without resending", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "lolo-idem-"));
+    const file = path.join(dir, "ledger.json");
+    const emailInput = {
+      to: "guest@example.test",
+      templateId: "guest_payment_confirmation" as const,
+      variables: { guestName: "דנה", eventTitle: "אירוע", amount: "100", orderId: "o1" },
+      idempotencyKey: "email:restart:0001",
+    };
+    const email1 = new ResendEmailAdapter({}, undefined, { idempotencyStore: new FileIdempotencyStore(file) });
+    const sent = await email1.send(emailInput);
+    const email2 = new ResendEmailAdapter({}, undefined, { idempotencyStore: new FileIdempotencyStore(file) });
+    const emailReplay = await email2.send(emailInput);
+    assert.equal(emailReplay.idempotent, true);
+    assert.equal(emailReplay.providerMessageId, sent.providerMessageId);
+    assert.equal(email2.recorded.length, 0, "no second message recorded after restart");
+
+    const smsInput = {
+      channel: "sms" as const,
+      to: "052-765-4321",
+      templateId: "guest_gift_invite" as const,
+      variables: { hostName: "יוסי", eventTitle: "חתונה", inviteUrl: "https://lolo.example.test/i/1" },
+      idempotencyKey: "sms:restart:0001",
+    };
+    const sms1 = new PhoneChannelSandboxAdapter({}, undefined, { idempotencyStore: new FileIdempotencyStore(file) });
+    const smsSent = await sms1.send(smsInput);
+    const sms2 = new PhoneChannelSandboxAdapter({}, undefined, { idempotencyStore: new FileIdempotencyStore(file) });
+    const smsReplay = await sms2.send(smsInput);
+    assert.equal(smsReplay.idempotent, true);
+    assert.equal(smsReplay.providerMessageId, smsSent.providerMessageId);
+    assert.equal(sms2.recorded.length, 0);
+  });
+
+  it("live email send replayed after restart does not call Resend again", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "lolo-idem-"));
+    const file = path.join(dir, "ledger.json");
+    const calls: string[] = [];
+    const fetchImpl = async (url: string) => {
+      calls.push(url);
+      return { ok: true, status: 200, json: async () => ({ id: "resend-live-1" }) };
+    };
+    const env = {
+      LOLO_LIVE_MESSAGING_ENABLED: "true",
+      NOTIFICATION_EMAIL_PROVIDER: "resend",
+      RESEND_API_KEY: "DUMMY",
+      NOTIFICATION_EMAIL_FROM: "LOLO <noreply@example.test>",
+    };
+    const input = {
+      to: "guest@example.test",
+      templateId: "guest_payment_confirmation" as const,
+      variables: {},
+      idempotencyKey: "email:restart:live1",
+    };
+    const first = await new ResendEmailAdapter(env, fetchImpl, { idempotencyStore: new FileIdempotencyStore(file) }).send(input);
+    const replay = await new ResendEmailAdapter(env, fetchImpl, { idempotencyStore: new FileIdempotencyStore(file) }).send(input);
+    assert.equal(first.status, "sent");
+    assert.equal(replay.providerMessageId, "resend-live-1");
+    assert.equal(replay.idempotent, true);
+    assert.equal(calls.length, 1);
+  });
+
+  it("fails closed in a server / production runtime when no durable store is configured", async () => {
+    const saved = { NODE_ENV: process.env.NODE_ENV, url: process.env.NEXT_PUBLIC_SUPABASE_URL };
+    try {
+      (process.env as Record<string, string>).NODE_ENV = "production";
+      delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+      const adapter = createCommercialDocumentAdapter({});
+      await assert.rejects(
+        adapter.issue({ ...issueInput, idempotencyKey: "order:prod:nodurable" }),
+        (e: unknown) => e instanceof CommercialDocumentError && e.code === "idempotency_store_not_durable",
+      );
+      const memory = createCommercialDocumentAdapter({}, { ledger: new MemoryCommercialDocumentLedger() });
+      await assert.rejects(
+        memory.issue({ ...issueInput, idempotencyKey: "order:prod:memory" }),
+        (e: unknown) => e instanceof CommercialDocumentError && e.code === "idempotency_store_not_durable",
+      );
+      await assert.rejects(
+        new ResendEmailAdapter({}).send({
+          to: "guest@example.test",
+          templateId: "guest_payment_confirmation",
+          variables: {},
+          idempotencyKey: "email:prod:nodurable",
+        }),
+        (e: unknown) => e instanceof MessagingConnectorError && e.code === "idempotency_store_not_durable",
+      );
+      await assert.rejects(
+        new PhoneChannelSandboxAdapter({}, undefined, { idempotencyStore: new MemoryIdempotencyStore() }).send({
+          channel: "whatsapp",
+          to: "052-765-4321",
+          templateId: "guest_gift_invite",
+          variables: {},
+          idempotencyKey: "wa:prod:memory",
+        }),
+        (e: unknown) => e instanceof MessagingConnectorError && e.code === "idempotency_store_not_durable",
+      );
+    } finally {
+      if (saved.NODE_ENV === undefined) delete (process.env as Record<string, string | undefined>).NODE_ENV;
+      else (process.env as Record<string, string>).NODE_ENV = saved.NODE_ENV;
+      if (saved.url !== undefined) process.env.NEXT_PUBLIC_SUPABASE_URL = saved.url;
+    }
+  });
+});
