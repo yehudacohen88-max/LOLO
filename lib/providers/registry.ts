@@ -1,4 +1,6 @@
 import { resolveProviderKind } from "@/lib/payments/selection";
+import { listSandboxPaymentCandidates } from "@/lib/payments/providers/index";
+import type { SandboxCandidateStatus } from "@/lib/payments/sandbox-contract";
 import {
   providerEnvForChannel,
   resolveNotificationProviderName,
@@ -85,6 +87,8 @@ export type ProviderRegistryEntry = {
   /** Boolean presence flags only. Never a value. */
   checks: Array<{ label: string; ok: boolean }>;
   blockers: string[];
+  /** Optional sandbox candidate readiness metadata (booleans & env var names only, never values). */
+  sandboxCandidates?: SandboxCandidateStatus[];
 };
 
 export const PILLAR_LABELS: Record<ProviderPillar, string> = {
@@ -142,6 +146,7 @@ function paymentsEntry(input: ProviderRegistryInput): ProviderRegistryEntry {
       { label: "קיים מימוש מחובר לספק סליקה חי", ok: implemented },
     ],
     blockers,
+    sandboxCandidates: listSandboxPaymentCandidates(input.env),
   };
 }
 
